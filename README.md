@@ -5,8 +5,7 @@ Actions — **without the serverless framework CLI and without the scw CLI** —
 only the [official Scaleway Python SDK](https://github.com/scaleway/scaleway-sdk-python),
 pinned and **sha256-hash-verified**.
 
-Use it as a **template** ("Use this template" → vendored copy, no live dependency,
-recommended) or as a **reusable workflow** pinned to a commit SHA.
+Use it as a **reusable workflow** pinned to a commit SHA — never to a branch.
 
 > **Scope:** this repo covers the **deploy side only**. You write your own handlers
 > (stdlib-only — see `serverless.yml.example`). The value is the battle-tested
@@ -42,7 +41,7 @@ deploy deterministic.
   tree with sha256 hashes from PyPI; installed with
   `pip install --require-hashes --only-binary=:all:` — a tampered wheel is rejected.
   The SDK lives **only on the CI runner**, never in the function zip
-  (`scripts/**` is excluded via `package.patterns`).
+  (CI/deploy files are excluded via `package.patterns`).
 - **Unbuffered, timestamped logs** (`python3 -u`): every step (`update`,
   `upload+redeploy`, `deployed … (status=ready)`) is visible live; a killed job
   never leaves an empty log.
@@ -56,56 +55,7 @@ deploy deterministic.
 
 ## Usage
 
-### Mode 1 — vendor (recommended)
-
-Copy these files into your repo:
-
-```
-.github/workflows/deploy.yml      # the workflow, run on push to main (adjust trigger)
-scripts/deploy.py                 # the deploy script
-scripts/requirements-deploy.txt   # hash-pinned SDK tree
-serverless.yml.example            # rename to serverless.yml and edit
-```
-
-Then:
-
-1. Create a **Scaleway secret key** for an IAM *application* (not a user) with
-   permission to manage Serverless Functions in your project.
-2. Add these **repository secrets** (Settings → Secrets and variables → Actions):
-
-   | Secret | Content |
-   |---|---|
-   | `SCW_ACCESS_KEY` | Access key of the IAM application |
-   | `SCW_SECRET_KEY` | Secret key of the IAM application |
-   | `SCW_DEFAULT_PROJECT_ID` | Scaleway project ID |
-   | `SCW_DEFAULT_REGION` | e.g. `fr-par` |
-
-3. Rename `serverless.yml.example` to `serverless.yml` and describe your functions:
-
-   ```yaml
-   service: my-service
-   runtime: python314
-   region: fr-par
-   package:
-     patterns:
-       - '!scripts/**'
-       - '!.github/**'
-   functions:
-     hello:
-       handler: handlers/hello.handler
-       url: true          # public endpoint
-     worker:
-       handler: handlers/worker.handler
-       # url omitted → private function
-   ```
-
-4. Push to `main` — the workflow installs the hash-verified SDK, runs the preflight
-   checks, and deploys all functions.
-
-### Mode 2 — reusable workflow (pinned to a commit SHA)
-
-Reference this repo directly instead of vendoring. Pin to a commit SHA — never to a
-branch:
+Reference this repo as a **reusable workflow**, pinned to a commit SHA:
 
 ```yaml
 # .github/workflows/deploy.yml in YOUR repo
@@ -120,7 +70,41 @@ jobs:
     secrets: inherit   # forwards SCW_ACCESS_KEY, SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID, SCW_DEFAULT_REGION
 ```
 
-Updating the pipeline = bumping the SHA after reviewing the diff.
+In **your** repo you additionally need:
+
+1. A `serverless.yml` at the repo root (see `serverless.yml.example` in this repo)
+   describing service / runtime / region / `package.patterns` / functions:
+
+   ```yaml
+   service: my-service
+   runtime: python314
+   region: fr-par
+   package:
+     patterns:
+       - '!.github/**'
+   functions:
+     hello:
+       handler: handlers/hello.handler
+       url: true          # public endpoint
+     worker:
+       handler: handlers/worker.handler
+       # url omitted → private function
+   ```
+
+2. A **Scaleway secret key** for an IAM *application* (not a user) with permission
+   to manage Serverless Functions in your project, stored as these **repository
+   secrets** (Settings → Secrets and variables → Actions):
+
+   | Secret | Content |
+   |---|---|
+   | `SCW_ACCESS_KEY` | Access key of the IAM application |
+   | `SCW_SECRET_KEY` | Secret key of the IAM application |
+   | `SCW_DEFAULT_PROJECT_ID` | Scaleway project ID |
+   | `SCW_DEFAULT_REGION` | e.g. `fr-par` |
+
+Push to `main` — the workflow installs the hash-verified SDK, runs the preflight
+checks, and deploys all functions. Updating the pipeline = bumping the pinned SHA
+after reviewing the diff.
 
 ## How the deploy works
 
