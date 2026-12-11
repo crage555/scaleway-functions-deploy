@@ -17,14 +17,11 @@
 # Function secrets live on the Scaleway namespace, never in the repo.
 name: Deploy to Scaleway
 
+# No push trigger on purpose: this tooling repo has no serverless.yml, so a
+# push-triggered run would always be skipped by the job-level `if` below — and
+# historically produced failing runs with zero jobs. Consumers call this
+# workflow via `uses:` (workflow_call) from their own repo.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "serverless.yml"
-      - "scripts/**"
-      - "**/*.py"
-      - ".github/workflows/deploy.yml"
   workflow_dispatch:
   workflow_call:
     inputs:
