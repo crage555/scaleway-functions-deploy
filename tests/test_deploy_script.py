@@ -1,0 +1,480 @@
+"""Tests for scripts/deploy.py — serverless.yml parser, zip patterns, SDK deploy flow.
+
+Deploy runs via the official Scaleway Python SDK (FunctionV1Beta1API); the SDK
+imports in deploy.py are lazy, so these tests run without the SDK installed
+(the CI test job installs only pytest). The API flow is tested with a FakeApi
+(create/update/upload/redeploy/wait/prune).
+"""
+
+import os
+import sys
+import types
+import urllib.error
+import zipfile
+from types import SimpleNamespace
+
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(_ROOT, "scripts"))
+import deploy
+
+EXAMPLE_YML = os.path.join(_ROOT, "serverless.yml.example")
+
+
+def _cfg():
+    return deploy.parse_serverless_yml(open(EXAMPLE_YML, encoding="utf-8").read())
+
+
+def _cfg_from_text(monkeypatch, text):
+    import tempfile
+
+    fd, path = tempfile.mkstemp(suffix=".yml", prefix="test-serverless-")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    monkeypatch.setattr(deploy, "YML", path)
+    return path
+
+
+TEST_YML = (
+    "service: ns-test\n"
+    "provider:\n"
+    "  name: scaleway\n"
+    "  runtime: python314\n"
+    "  scwRegion: fr-par\n"
+    "package:\n"
+    '  patterns:\n'
+    '    - "!scripts/**"\n'
+    "functions:\n"
+    "  fct-a:\n"
+    "    handler: a/handler.handle\n"
+    "  fct-b:\n"
+    "    handler: b/handler.handle\n"
+    "    memoryLimit: 128\n"
+)
+
+
+def test_parse_serverless_yml_reads_example():
+    cfg = _cfg()
+    assert cfg["service"] == "ns-my-project"
+    assert cfg["runtime"] == "python314"
+    assert cfg["region"] == "fr-par"
+    assert list(cfg["functions"]) == ["fct-my-server"]
+    fn = cfg["functions"]["fct-my-server"]
+    assert fn["handler"] == "my-server/handler.handle"
+    assert fn["httpOption"] == "redirected"  # inline comment stripped
+    assert fn["sandbox"] == "v2"
+    assert fn["maxScale"] == "2"
+    assert fn["timeout"] == "60s"
+    assert "node_modules/**" in cfg["excludes"] and "tests/**" in cfg["excludes"]
+    assert "scripts/**" in cfg["excludes"]  # CI deploy tool not in the function zip
+
+
+def test_attrs_map_serverless_keys_to_sdk_kwargs():
+    cfg = _cfg()
+    attrs = deploy._attrs(cfg["functions"]["fct-my-server"], cfg)
+    assert attrs["runtime"] == "python314"
+    assert attrs["memory_limit"] == 256  # int for the API
+    assert attrs["min_scale"] == 0 and isinstance(attrs["max_scale"], int)
+    assert attrs["max_scale"] == 2
+    assert attrs["http_option"] == "redirected"  # httpOption -> http_option
+    assert attrs["sandbox"] == "v2"
+    assert attrs["timeout"] == "60s"  # duration string, unit required
+    assert attrs["privacy"] == "public"
+    assert attrs["handler"] == "my-server/handler.handle"
+
+
+def test_build_zip_excludes_patterns(tmp_path):
+    cfg = _cfg()
+    dest = str(tmp_path / "b.zip")
+    n = deploy.build_zip(cfg, dest)
+    names = zipfile.ZipFile(dest).namelist()
+    assert n == len(names) and n > 0
+    assert "LICENSE" in names  # not excluded -> included
+    assert not any(x.startswith("tests/") for x in names)
+    assert not any(x.startswith("scripts/") for x in names)  # deploy tool not in zip
+    assert not any(x.startswith("node_modules/") for x in names)
+    assert not any(x.startswith(".github/") for x in names)
+    assert "README.md" not in names
+    assert not any(x.endswith(".pyc") for x in names)
+
+
+def test_excluded_helper():
+    pats = ["node_modules/**", "tests/**", "*.pyc", "README.md"]
+    assert deploy._excluded("node_modules/x/y.js", pats)
+    assert deploy._excluded("tests/test_a.py", pats)
+    assert deploy._excluded("shared/__pycache__/x.pyc", pats)
+    assert deploy._excluded("README.md", pats)
+    assert not deploy._excluded("shared/dav.py", pats)
+    assert not deploy._excluded("my-server/handler.py", pats)
+
+
+# --- SDK deploy flow with FakeApi (no network, no SDK needed) ---
+
+
+class _FakeApi:
+    def __init__(self, existing=(), extra=()):
+        self.calls = []
+        self.existing = {f.name: f.id for f in existing}
+        self.extra = list(extra)
+
+    def _rec(self, method, **kwargs):
+        self.calls.append((method, kwargs))
+
+    def list_function_runtimes(self, **kwargs):
+        self._rec("list_function_runtimes", **kwargs)
+        return SimpleNamespace(
+            runtimes=[
+                SimpleNamespace(name=n) for n in ("python313", "python314", "node22")
+            ]
+        )
+
+    def list_namespaces(self, **kwargs):
+        self._rec("list_namespaces", **kwargs)
+        return SimpleNamespace(
+            namespaces=[SimpleNamespace(id="ns-1", name=kwargs.get("name"))]
+        )
+
+    def list_functions(self, **kwargs):
+        self._rec("list_functions", **kwargs)
+        fns = [SimpleNamespace(name=n, id=i) for n, i in self.existing.items()]
+        fns += [SimpleNamespace(name=n, id=f"id-{n}") for n in self.extra]
+        return SimpleNamespace(functions=fns)
+
+    def create_function(self, **kwargs):
+        self._rec("create_function", **kwargs)
+        return SimpleNamespace(id=f"id-{kwargs['name']}")
+
+    def update_function(self, **kwargs):
+        self._rec("update_function", **kwargs)
+        return SimpleNamespace(id=kwargs["function_id"], status="ready")
+
+    def get_function_upload_url(self, **kwargs):
+        self._rec("get_function_upload_url", **kwargs)
+        return SimpleNamespace(
+            url="https://upload.example/presigned",
+            headers={"Content-Type": ["application/zip"]},
+        )
+
+    def get_function(self, **kwargs):
+        self._rec("get_function", **kwargs)
+        return SimpleNamespace(id=kwargs["function_id"], status="ready")
+
+    def delete_function(self, **kwargs):
+        self._rec("delete_function", **kwargs)
+        return SimpleNamespace(id=kwargs["function_id"])
+
+
+def _run_deploy(api, prune=False):
+    puts = []
+
+    def fake_put_zip(upload_url, secret_key, zip_path, size):
+        puts.append(
+            {
+                "url": upload_url.url,
+                "headers": upload_url.headers,
+                "secret_key": secret_key,
+                "size": size,
+                "zip_bytes": open(zip_path, "rb").read(),
+            }
+        )
+
+    client = SimpleNamespace(secret_key="sk-test")
+    deploy.deploy(prune=prune, api=api, client=client, put_zip=fake_put_zip)
+    return puts
+
+
+def test_deploy_flow_update_create_upload_redeploy_wait(monkeypatch):
+    _cfg_from_text(monkeypatch, TEST_YML)
+    existing = [SimpleNamespace(name="fct-a", id="fid-existing")]
+    api = _FakeApi(existing=existing)
+    puts = _run_deploy(api)
+
+    creates = [c for m, c in api.calls if m == "create_function"]
+    updates = [c for m, c in api.calls if m == "update_function"]
+    uploads = [c for m, c in api.calls if m == "get_function_upload_url"]
+    waits = [c for m, c in api.calls if m == "get_function"]
+
+    assert len(creates) == 1  # 2 functions, 1 already exists
+    assert creates[0]["namespace_id"] == "ns-1"
+    assert creates[0]["runtime"] == "python314" and creates[0]["privacy"] == "public"
+    # existing function: first update with all attributes (no redeploy flag)
+    full_updates = [u for u in updates if u.get("redeploy") is None]
+    assert full_updates[0]["function_id"] == "fid-existing"
+    assert full_updates[0]["memory_limit"] == 256
+    assert full_updates[0]["http_option"] == "redirected"
+    # then per function: upload + redeploy-update + wait
+    assert len(uploads) == 2 and len(waits) == 2
+    assert all(u["content_length"] > 0 for u in uploads)
+    redeploys = [u for u in updates if u.get("redeploy") is True]
+    assert len(redeploys) == 2 and all(u["runtime"] == "python314" for u in redeploys)
+    # presigned PUT: URL + headers + X-Auth-Token secret carried over, real zip
+    assert all(p["url"] == "https://upload.example/presigned" for p in puts)
+    assert all(p["headers"] == {"Content-Type": ["application/zip"]} for p in puts)
+    assert all(p["secret_key"] == "sk-test" for p in puts)
+    assert all(p["zip_bytes"][:2] == b"PK" for p in puts)  # real zip
+    # pre-flight first: list_function_runtimes, then list_namespaces by name
+    assert api.calls[0][0] == "list_function_runtimes"
+    assert api.calls[0][1]["region"] == "fr-par"
+    assert api.calls[1][0] == "list_namespaces"
+    assert api.calls[1][1]["name"] == "ns-test"
+    assert api.calls[1][1]["region"] == "fr-par"
+    # two-phase deploy: ALL redeploys before the first get_function poll
+    # (sequential waiting per function would cost n x ~2 min build time)
+    redeploy_idx = [
+        i
+        for i, (m, c) in enumerate(api.calls)
+        if m == "update_function" and c.get("redeploy") is True
+    ]
+    wait_idx = [i for i, (m, _) in enumerate(api.calls) if m == "get_function"]
+    assert len(redeploy_idx) == 2 and len(wait_idx) == 2
+    assert max(redeploy_idx) < min(wait_idx)
+
+
+def test_deploy_prune_deletes_functions_not_in_yml(monkeypatch):
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi(existing=[], extra=["fct-old"])
+    _run_deploy(api, prune=True)
+    deletes = [c for m, c in api.calls if m == "delete_function"]
+    assert deletes == [{"function_id": "id-fct-old", "region": "fr-par"}]
+
+
+def test_deploy_without_prune_keeps_unknown_functions(monkeypatch):
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi(existing=[], extra=["fct-old"])
+    _run_deploy(api, prune=False)
+    assert not [c for m, c in api.calls if m == "delete_function"]
+
+
+def test_runtime_preflight_fails_fast_when_runtime_unavailable(monkeypatch):
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi()
+
+    def no_python314(**kw):
+        api._rec("list_function_runtimes", **kw)
+        return SimpleNamespace(
+            runtimes=[SimpleNamespace(name="python313"), SimpleNamespace(name="node22")]
+        )
+
+    api.list_function_runtimes = no_python314
+    try:
+        _run_deploy(api)
+    except RuntimeError as e:
+        assert "python314" in str(e) and "python313" in str(e)  # available ones listed
+    else:
+        raise AssertionError(
+            "unknown runtime must fail before the first deploy call"
+        )
+    # pre-flight was the only call — no list_namespaces, no update
+    assert [m for m, _ in api.calls] == ["list_function_runtimes"]
+
+
+def test_deploy_fails_when_namespace_missing(monkeypatch):
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi()
+    api.list_namespaces = lambda **kw: SimpleNamespace(namespaces=[])
+    try:
+        _run_deploy(api)
+    except RuntimeError as e:
+        assert "ns-test" in str(e)
+    else:
+        raise AssertionError("missing namespace must raise RuntimeError")
+
+
+def test_deploy_fails_when_function_status_error_after_wait(monkeypatch):
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi()
+    api.get_function = lambda **kw: SimpleNamespace(
+        id=kw["function_id"], status="error"
+    )
+    try:
+        _run_deploy(api)
+    except RuntimeError as e:
+        assert "error" in str(e)
+    else:
+        raise AssertionError("status 'error' after deploy must fail")
+
+
+def test_wait_all_ready_timeout_lists_pending_with_status(monkeypatch):
+    # deadline 0 -> immediate abort with status list (no real waiting)
+    monkeypatch.setattr(deploy.time, "sleep", lambda s: None)
+    api = _FakeApi()
+    api.get_function = lambda **kw: SimpleNamespace(
+        id=kw["function_id"], status="pending"
+    )
+    try:
+        deploy._wait_all_ready(
+            api, {"fct-a": "id-a", "fct-b": "id-b"}, "fr-par", deadline_s=0
+        )
+    except RuntimeError as e:
+        assert "fct-a=pending" in str(e) and "fct-b=pending" in str(e)
+    else:
+        raise AssertionError(
+            "deadline expiry must raise RuntimeError with the status list"
+        )
+
+
+def test_wait_all_ready_round_robin_until_ready(monkeypatch):
+    # first pending, then ready -> deployed within the same deadline window
+    monkeypatch.setattr(deploy.time, "sleep", lambda s: None)
+    api = _FakeApi()
+    state = {"n": 0}
+
+    def gf(**kw):
+        state["n"] += 1
+        return SimpleNamespace(
+            id=kw["function_id"], status="pending" if state["n"] < 3 else "ready"
+        )
+
+    api.get_function = gf
+    deploy._wait_all_ready(api, {"fct-a": "id-a"}, "fr-par", deadline_s=60)
+    assert state["n"] >= 3  # polled until non-transient
+
+
+# --- retry/timeout hardening (the scw-CLI hang problem) ---
+
+
+class _FakeHttpError(Exception):
+    """Duck-typing like ScalewayException (has .status_code) / urllib HTTPError (.code)."""
+
+    def __init__(self, status):
+        super().__init__(f"HTTP {status}")
+        self.status_code = status
+
+
+def test_retryable_classification():
+    assert deploy._retryable(OSError("conn reset"))  # requests.* inherit OSError
+    assert deploy._retryable(_FakeHttpError(503))  # ScalewayException 5xx
+    assert deploy._retryable(_FakeHttpError(500))
+    http403 = urllib.error.HTTPError("u", 403, "forbidden", {}, None)
+    assert not deploy._retryable(http403)  # urllib HTTPError has .code
+    assert not deploy._retryable(_FakeHttpError(400))
+    assert not deploy._retryable(RuntimeError("nope"))
+
+
+def test_call_api_retries_transient_then_succeeds(monkeypatch):
+    monkeypatch.setattr(deploy.time, "sleep", lambda s: None)
+    attempts = []
+
+    def flaky(**kwargs):
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise OSError("connection reset")
+        return "ok"
+
+    assert deploy.call_api(flaky, region="fr-par") == "ok"
+    assert len(attempts) == 3
+
+
+def test_call_api_does_not_retry_4xx(monkeypatch):
+    monkeypatch.setattr(deploy.time, "sleep", lambda s: None)
+    calls = []
+
+    def forbidden(**kwargs):
+        calls.append(1)
+        raise _FakeHttpError(403)
+
+    try:
+        deploy.call_api(forbidden)
+    except _FakeHttpError:
+        pass
+    else:
+        raise AssertionError("403 must not be retried and must propagate")
+    assert len(calls) == 1
+
+
+def test_call_api_gives_up_after_max_attempts(monkeypatch):
+    monkeypatch.setattr(deploy.time, "sleep", lambda s: None)
+    calls = []
+
+    def always_503(**kwargs):
+        calls.append(1)
+        raise _FakeHttpError(503)
+
+    try:
+        deploy.call_api(always_503)
+    except _FakeHttpError:
+        pass
+    else:
+        raise AssertionError("permanent 503 must raise after MAX_ATTEMPTS")
+    assert len(calls) == deploy.MAX_ATTEMPTS
+
+
+def test_patch_requests_timeout_injects_default(monkeypatch):
+    # SDK core calls requests.request() without a timeout — the patch must set (connect, read)
+    fake = types.ModuleType("requests")
+    seen = {}
+
+    def fake_request(method, url, **kwargs):
+        seen.clear()
+        seen.update(kwargs)
+        seen["method"] = method
+        return "resp"
+
+    fake.request = fake_request
+    monkeypatch.setitem(sys.modules, "requests", fake)
+    deploy._patch_requests_timeout()
+    assert fake.request("GET", "https://api.scaleway.com/x") == "resp"
+    assert seen["timeout"] == (deploy.CONNECT_TIMEOUT_S, deploy.READ_TIMEOUT_S)
+    fake.request("GET", "https://api.scaleway.com/x", timeout=1)
+    assert seen["timeout"] == 1  # explicit timeout is not overridden
+
+
+def test_make_api_fails_fast_without_scw_env(monkeypatch):
+    for v in (
+        "SCW_ACCESS_KEY",
+        "SCW_SECRET_KEY",
+        "SCW_DEFAULT_PROJECT_ID",
+        "SCW_DEFAULT_ORGANIZATION_ID",
+        "SCW_DEFAULT_REGION",
+    ):
+        monkeypatch.delenv(v, raising=False)
+    try:
+        deploy.make_api()
+    except RuntimeError as e:
+        assert "SCW_ACCESS_KEY" in str(e) and "SCW_SECRET_KEY" in str(e)
+    else:
+        raise AssertionError(
+            "missing SCW env must raise RuntimeError (before the SDK import)"
+        )
+
+
+def test_parser_accepts_non_fct_function_names():
+    # function names are block structure under functions:, not a name prefix
+    yml = (
+        "service: ns-my-server\n"
+        "provider:\n"
+        "  name: scaleway\n"
+        "  runtime: python314\n"
+        "  scwRegion: fr-par\n"
+        "functions:\n"
+        "  my-server:\n"
+        "    handler: handler.handle\n"
+        "    description: Public example server\n"
+        "    timeout: 120s\n"
+    )
+    cfg = deploy.parse_serverless_yml(yml)
+    assert cfg["service"] == "ns-my-server"
+    assert cfg["runtime"] == "python314" and cfg["region"] == "fr-par"
+    assert list(cfg["functions"]) == ["my-server"]
+    assert cfg["functions"]["my-server"]["description"] == "Public example server"
+    # provider keys must NOT be misread as functions
+    assert "name" not in cfg["functions"] and "runtime" not in cfg["functions"]
+    attrs = deploy._attrs(cfg["functions"]["my-server"], cfg)
+    assert attrs["description"] == "Public example server"
+    assert attrs["timeout"] == "120s"
+
+
+def test_root_and_yml_honor_deploy_root_env(monkeypatch, tmp_path):
+    # reusable-workflow mode: tooling lives in .deploy-tooling, target project is $GITHUB_WORKSPACE
+    import importlib
+
+    caller = str(tmp_path / "caller-checkout")
+    monkeypatch.setenv("DEPLOY_ROOT", caller)
+    monkeypatch.setenv("DEPLOY_YML", caller + "/serverless.yml")
+    importlib.reload(deploy)
+    assert deploy.ROOT == caller
+    assert deploy.YML == caller + "/serverless.yml"
+    monkeypatch.delenv("DEPLOY_ROOT")
+    monkeypatch.delenv("DEPLOY_YML")
+    importlib.reload(deploy)
+    assert deploy.ROOT == _ROOT
+    assert deploy.YML == os.path.join(_ROOT, "serverless.yml")
