@@ -1,0 +1,159 @@
+# Reusable workflow + copy-paste template for deploying Scaleway Serverless
+# Functions — WITHOUT serverless-CLI / scw-CLI, using the official Python SDK
+# (hash-pinned via scripts/requirements-deploy.txt).
+#
+# Two usage modes (see README.md):
+#   1. VENDOR (recommended for strangers): copy scripts/ + this workflow into
+#      your repo and run on push.
+#   2. REUSABLE WORKFLOW (for repos that want one shared deploy implementation,
+#      e.g. several private projects of the same owner):
+#        jobs:
+#          deploy:
+#            uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@<commit-sha>
+#      ALWAYS pin a commit SHA, never @main. The workflow checks out the tooling
+#      repo at that pinned ref (github.action_ref) and runs its scripts against
+#      YOUR checkout — your serverless.yml drives the deploy, your secrets are used.
+#
+# Required repository secrets (in the CALLER repo): SCW_SECRET_KEY, SCW_ACCESS_KEY,
+# SCW_DEFAULT_PROJECT_ID (or SCW_PROJECT_ID), SCW_ORGANIZATION_ID.
+# Function secrets live on the Scaleway namespace, never in the repo.
+name: Deploy to Scaleway
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "serverless.yml"
+      - "scripts/**"
+      - "**/*.py"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      namespace:
+        description: "Override namespace (default: service: from serverless.yml)"
+        required: false
+        type: string
+      region:
+        description: "Override region (default: scwRegion: from serverless.yml)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    # skip on PRs and in repos without serverless.yml (e.g. this tooling repo itself)
+    if: github.event_name != 'pull_request' && hashFiles('serverless.yml') != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 35   # backstop; each attempt is hard-capped at 14 min
+    steps:
+      - uses: actions/checkout@v4
+
+      # Vendored mode: scripts/ exists in this repo. Reusable mode: check out the
+      # tooling repo at the SHA the caller pinned in `uses:` (github.action_ref).
+      - name: Locate deploy tooling
+        id: tooling
+        run: |
+          if [ -f scripts/deploy.py ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          else
+            echo "dir=.deploy-tooling" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.tooling.outputs.dir == '.deploy-tooling'
+        with:
+          repository: crage555/scaleway-functions-deploy
+          path: .deploy-tooling
+          ref: ${{ github.action_ref }}
+
+      # Namespace + region: inputs override, else read from serverless.yml
+      - name: Resolve namespace + region
+        run: |
+          set -e
+          NS_NAME="${{ inputs.namespace }}"
+          NS_REGION="${{ inputs.region }}"
+          if [ -z "$NS_NAME" ]; then
+            NS_NAME=$(sed -n 's/^service:[[:space:]]*//p' serverless.yml | head -1 | tr -d '[:space:]')
+          fi
+          if [ -z "$NS_REGION" ]; then
+            NS_REGION=$(sed -n 's/^[[:space:]]*scwRegion:[[:space:]]*//p' serverless.yml | head -1 | tr -d '[:space:]')
+          fi
+          if [ -z "$NS_NAME" ] || [ -z "$NS_REGION" ]; then
+            echo "::error::no namespace/region — set workflow inputs or service:/scwRegion: in serverless.yml"
+            exit 1
+          fi
+          echo "NS_NAME=$NS_NAME" >> "$GITHUB_ENV"
+          echo "NS_REGION=$NS_REGION" >> "$GITHUB_ENV"
+          echo "Deploy target: namespace $NS_NAME in region $NS_REGION"
+
+      # Official Scaleway Python SDK, pinned + sha256-hash-verified.
+      # Runner-only — never in the function zip (scripts/** excluded via package.patterns).
+      - name: Install Scaleway Python SDK (pinned + hash-verified)
+        run: |
+          set -e
+          pip install --require-hashes --only-binary=:all: -r "${{ steps.tooling.outputs.dir }}/scripts/requirements-deploy.txt"
+          python3 -c "import scaleway; from scaleway.function.v1beta1 import FunctionV1Beta1API; print('scaleway SDK', scaleway.__version__)"
+          # Release drift: warn only — bump deliberately and regenerate hashes
+          LATEST=$(curl -sL "https://api.github.com/repos/scaleway/scaleway-sdk-python/tags?per_page=1" | grep -o '"name": *"[^"]*"' | head -1 | cut -d'"' -f4)
+          if [ "$LATEST" != "2.15.0" ]; then
+            echo "::warning::scaleway-sdk-python ${LATEST} is newer than pinned 2.15.0 — bump deliberately (check delta + regenerate requirements hashes)"
+          fi
+
+      # Preflight: secrets present + key valid + namespace visible
+      - name: Preflight
+        env:
+          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          SCW_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID || secrets.SCW_PROJECT_ID }}
+        run: |
+          set -e
+          for s in SCW_SECRET_KEY SCW_PROJECT_ID; do
+            if [ -z "${!s}" ]; then
+              echo "::error::GitHub secret $s missing or empty (Settings -> Secrets and variables -> Actions)"
+              exit 1
+            fi
+          done
+          code=$(curl -s -o /tmp/scw_ns.json -w "%{http_code}" \
+            -H "X-Auth-Token: $SCW_SECRET_KEY" \
+            "https://api.scaleway.com/functions/v1beta1/regions/$NS_REGION/namespaces?project_id=$SCW_PROJECT_ID")
+          echo "Key + project ($NS_REGION): HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "::error::SCW_SECRET_KEY or project id invalid (HTTP $code). Key must belong to an IAM application, not a user."
+            head -c 300 /tmp/scw_ns.json || true
+            exit 1
+          fi
+          if ! jq -e --arg n "$NS_NAME" '.namespaces[]? | select(.name==$n)' /tmp/scw_ns.json >/dev/null; then
+            echo "::error::namespace $NS_NAME not visible in $NS_REGION for this project (check IAM scope; name comes from serverless.yml service:)"
+            jq -r '.namespaces[]?.name' /tmp/scw_ns.json | head -10 || true
+            exit 1
+          fi
+          echo "Preflight OK: key valid, namespace $NS_NAME visible in $NS_REGION."
+
+      - name: Deploy to Scaleway (Python SDK)
+        env:
+          SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+          SCW_DEFAULT_ORGANIZATION_ID: ${{ secrets.SCW_ORGANIZATION_ID }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID || secrets.SCW_PROJECT_ID }}
+          SCW_DEFAULT_REGION: ${{ env.NS_REGION }}
+          DEPLOY_ROOT: ${{ github.workspace }}
+        run: |
+          # -u = unbuffered (log survives a kill); hard timeout 14 min per attempt,
+          # 2 attempts — the scw-CLI first-call hang (2.5-27 min) does not occur
+          # with the SDK + its own timeouts. DEPLOY_ROOT points deploy.py at the
+          # caller's checkout (serverless.yml + zip source) in reusable mode.
+          TOOLING="${{ steps.tooling.outputs.dir }}"
+          for attempt in 1 2; do
+            echo "=== deploy attempt ${attempt}/2 ==="
+            if timeout -k 10 840 python3 -u "$TOOLING/scripts/deploy.py"; then
+              echo "deploy OK (attempt ${attempt})"
+              exit 0
+            fi
+            echo "::warning::deploy attempt ${attempt} failed — next attempt in 60s"
+            sleep 60
+          done
+          echo "::error::deploy failed after 2 attempts"
+          exit 1
+
