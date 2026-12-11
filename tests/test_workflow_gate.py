@@ -29,6 +29,15 @@ def test_workflow_never_runs_on_pull_requests():
     assert "github.event_name != 'pull_request'" in WORKFLOW
 
 
+def test_workflow_has_no_push_trigger_in_tooling_repo():
+    # this repo has no serverless.yml — a push trigger would only produce
+    # failing runs with zero jobs (job-level `if` always skips here)
+    on_block = WORKFLOW.split("on:", 1)[1].split("\npermissions:", 1)[0]
+    assert "push:" not in on_block
+    assert "workflow_dispatch:" in on_block
+    assert "workflow_call:" in on_block
+
+
 def test_workflow_skips_repos_without_serverless_yml():
     # the tooling repo itself must never deploy itself
     assert "hashFiles('serverless.yml') != ''" in WORKFLOW
