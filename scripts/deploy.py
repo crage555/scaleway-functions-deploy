@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deploy via the official Scaleway Python SDK (Issue #228) — replaces the serverless CLI.
+"""Deploy via the official Scaleway Python SDK — replaces the serverless CLI.
 
 Reads serverless.yml as the declarative single source (small parser, no framework),
 builds the zip like package.patterns, and deploys per function mirroring the
@@ -9,7 +9,7 @@ official CLI flow (`scw function deploy`, scaleway-cli custom_deploy.go):
   -> update_function(redeploy=true) -> phase 2: get_function polling until ready.
 
 Why SDK instead of the scw CLI binary: the CLI's first API call hung in CI for a
-variable 2.5-27 min (run 47694719480/47700613300). The SDK core calls requests
+variable 2.5-27 min in CI. The SDK core calls requests
 WITHOUT a timeout (scaleway_core/api.py) — we patch requests.request with a fixed
 (connect, read) timeout and add our own retry with backoff (call_api). Every HTTP
 call is therefore deterministically bounded.
@@ -125,7 +125,7 @@ def _excluded(rel, patterns):
 
 
 def build_zip(cfg, dest):
-    """Zip like package.patterns (negations only — everything else is included, incl. mcp_common)."""
+    """Zip like package.patterns (negations only — everything else is included)."""
     n = 0
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
         for dirpath, dirnames, filenames in os.walk(ROOT):
@@ -162,7 +162,7 @@ def _attrs(fn, cfg):
             "timeout", "60s"
         ),  # API expects a duration string '60s'/'120s'
     }
-    if fn.get("description"):  # optional field, e.g. kev-mcp in security-mcp
+    if fn.get("description"):  # optional field
         attrs["description"] = fn["description"]
     return attrs
 
@@ -307,8 +307,7 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
 
     Replaces wait_for_function: its 300s default per call was exceeded by a slow
     function, and because TimeoutError is an OSError, call_api repeated the wait
-    (run 47919355061: fct-rfour-mailsend stuck >10 min in 'pending' -> both
-    840s attempts died)."""
+    (a function stuck >10 min in 'pending' -> both 840s attempts died)."""
     pending = dict(by_name)
     end = time.monotonic() + deadline_s
     last_status = {}
@@ -367,8 +366,8 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
 
         # Phase 1: configure all functions + upload zip + trigger redeploy.
         # Builds run in parallel per function at Scaleway — waiting sequentially
-        # per function would cost 10x ~2 min (run 47811439739: 14-min timeout hit
-        # after 5-6 functions). Waiting happens together in phase 2.
+        # per function would cost 10x ~2 min (14-min timeout hit after 5-6
+        # functions). Waiting happens together in phase 2.
         for name, fn in cfg["functions"].items():
             attrs = _attrs(fn, cfg)
             if name in by_name:

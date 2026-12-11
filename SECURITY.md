@@ -2,12 +2,9 @@
 
 ## Reporting a Vulnerability
 
-This repository is currently private. If you believe you found a security
-vulnerability in the deploy tooling, please do **not** open a public issue.
-
-- Once this repo becomes public: use GitHub's private vulnerability reporting
-  ("Report a vulnerability" on the **Security** tab → Advisories).
-- Until then: contact the repository owner directly.
+If you believe you found a security vulnerability in the deploy tooling, please do
+**not** open a public issue. Use GitHub's private vulnerability reporting:
+**Security** tab → **Advisories** → **Report a vulnerability**.
 
 We aim to acknowledge reports within 72 hours.
 
