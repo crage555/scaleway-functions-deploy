@@ -41,7 +41,7 @@ TEST_YML = (
     "  runtime: python314\n"
     "  scwRegion: fr-par\n"
     "package:\n"
-    '  patterns:\n'
+    "  patterns:\n"
     '    - "!scripts/**"\n'
     "functions:\n"
     "  fct-a:\n"
@@ -260,9 +260,7 @@ def test_runtime_preflight_fails_fast_when_runtime_unavailable(monkeypatch):
     except RuntimeError as e:
         assert "python314" in str(e) and "python313" in str(e)  # available ones listed
     else:
-        raise AssertionError(
-            "unknown runtime must fail before the first deploy call"
-        )
+        raise AssertionError("unknown runtime must fail before the first deploy call")
     # pre-flight was the only call — no list_namespaces, no update
     assert [m for m, _ in api.calls] == ["list_function_runtimes"]
 

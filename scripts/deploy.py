@@ -158,7 +158,9 @@ def _attrs(fn, cfg):
         "memory_limit": int(fn.get("memoryLimit", "256")),
         "min_scale": int(fn.get("minScale", "0")),
         "max_scale": int(fn.get("maxScale", "1")),
-        "timeout": fn.get("timeout", "60s"),  # API expects a duration string '60s'/'120s'
+        "timeout": fn.get(
+            "timeout", "60s"
+        ),  # API expects a duration string '60s'/'120s'
     }
     if fn.get("description"):  # optional field, e.g. kev-mcp in security-mcp
         attrs["description"] = fn["description"]
@@ -240,9 +242,7 @@ def make_api():
         default_region=os.environ.get("SCW_DEFAULT_REGION", "fr-par"),
     )
     api = FunctionV1Beta1API(client)
-    _log(
-        f"SDK client ready (region={client.default_region}, api_url={client.api_url})"
-    )
+    _log(f"SDK client ready (region={client.default_region}, api_url={client.api_url})")
     return client, api
 
 
@@ -336,7 +336,8 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
 
 def deploy(prune=False, api=None, client=None, put_zip=None):
     """api/client/put_zip are injectable for tests (otherwise make_api()/_put_zip)."""
-    cfg = parse_serverless_yml(open(YML, encoding="utf-8").read())
+    with open(YML, encoding="utf-8") as f:
+        cfg = parse_serverless_yml(f.read())
     region, ns_name = cfg["region"], cfg["service"]
     if api is None or client is None:
         client, api = make_api()
@@ -405,4 +406,3 @@ if __name__ == "__main__":
     _log(f"deploy.py start (python {sys.version.split()[0]})")
     deploy(prune="--prune" in sys.argv)
     _log("deploy.py done")
-
