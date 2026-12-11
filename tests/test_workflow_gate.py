@@ -1,0 +1,78 @@
+"""Gate for .github/workflows/deploy.yml + scripts/requirements-deploy.txt.
+
+The tooling repo is consumed via a commit-pinned reusable workflow (@v1), so a
+broken workflow or unpinned dependency here breaks every consumer. These tests
+run on every PR (see .github/workflows/test.yml).
+"""
+
+import os
+import re
+
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+WORKFLOW = open(
+    os.path.join(_ROOT, ".github/workflows/deploy.yml"), encoding="utf-8"
+).read()
+REQUIREMENTS = open(
+    os.path.join(_ROOT, "scripts/requirements-deploy.txt"), encoding="utf-8"
+).read()
+README = open(os.path.join(_ROOT, "README.md"), encoding="utf-8").read()
+
+
+def test_workflow_is_reusable_and_callable():
+    assert "workflow_call:" in WORKFLOW
+    # consumers pin a ref — the workflow must check the tooling out at that ref
+    assert "ref: ${{ github.action_ref }}" in WORKFLOW
+    assert "repository: crage555/scaleway-functions-deploy" in WORKFLOW
+
+
+def test_workflow_never_runs_on_pull_requests():
+    assert "github.event_name != 'pull_request'" in WORKFLOW
+
+
+def test_workflow_skips_repos_without_serverless_yml():
+    # the tooling repo itself must never deploy itself
+    assert "hashFiles('serverless.yml') != ''" in WORKFLOW
+
+
+def test_sdk_installed_hash_verified_only_binary():
+    assert "pip install --require-hashes --only-binary=:all:" in WORKFLOW
+    assert "scripts/requirements-deploy.txt" in WORKFLOW
+
+
+def test_requirements_pin_versions_and_hashes():
+    pins = re.findall(r"^([a-z0-9_-]+)==([0-9.]+)", REQUIREMENTS, re.M)
+    assert ("scaleway", "2.15.0") in pins
+    assert REQUIREMENTS.count("--hash=sha256:") >= len(pins)
+    # every pinned package has at least one hash
+    for name, _ver in pins:
+        block = re.search(
+            rf"^{re.escape(name)}==.*?(?=^\S|\Z)", REQUIREMENTS, re.M | re.S
+        ).group(0)
+        assert "--hash=sha256:" in block, name
+
+
+def test_workflow_uses_unbuffered_python_and_hard_timeouts():
+    assert "python3 -u" in WORKFLOW  # unbuffered logs survive a kill
+    assert "timeout -k 10 840" in WORKFLOW  # 14 min hard cap per attempt
+    assert "timeout-minutes: 35" in WORKFLOW  # job backstop
+
+
+def test_readme_documents_reusable_workflow_pinning():
+    assert "uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@<commit-sha>" in README
+    assert "secrets: inherit" in README
+    assert "serverless.yml.example" in README
+
+
+def test_example_yml_parses_and_excludes_tooling():
+    import sys
+
+    sys.path.insert(0, os.path.join(_ROOT, "scripts"))
+    import deploy
+
+    cfg = deploy.parse_serverless_yml(
+        open(os.path.join(_ROOT, "serverless.yml.example"), encoding="utf-8").read()
+    )
+    assert cfg["service"] and cfg["runtime"] and cfg["region"]
+    assert cfg["functions"], "example must declare at least one function"
+    assert "scripts/**" in cfg["excludes"]
+    assert ".github/**" in cfg["excludes"]
