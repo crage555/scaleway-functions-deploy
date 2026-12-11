@@ -40,13 +40,15 @@ def test_sdk_installed_hash_verified_only_binary():
 
 
 def test_requirements_pin_versions_and_hashes():
-    pins = re.findall(r"^([a-z0-9_-]+)==([0-9.]+)", REQUIREMENTS, re.M)
+    pins = re.findall(r"^([a-z0-9_-]+)==([0-9.]+)", REQUIREMENTS, re.MULTILINE)
     assert ("scaleway", "2.15.0") in pins
     assert REQUIREMENTS.count("--hash=sha256:") >= len(pins)
     # every pinned package has at least one hash
     for name, _ver in pins:
         block = re.search(
-            rf"^{re.escape(name)}==.*?(?=^\S|\Z)", REQUIREMENTS, re.M | re.S
+            rf"^{re.escape(name)}==.*?(?=^\S|\Z)",
+            REQUIREMENTS,
+            re.MULTILINE | re.DOTALL,
         ).group(0)
         assert "--hash=sha256:" in block, name
 
@@ -58,7 +60,10 @@ def test_workflow_uses_unbuffered_python_and_hard_timeouts():
 
 
 def test_readme_documents_reusable_workflow_pinning():
-    assert "uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@<commit-sha>" in README
+    assert (
+        "uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@<commit-sha>"
+        in README
+    )
     assert "secrets: inherit" in README
     assert "serverless.yml.example" in README
 

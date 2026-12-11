@@ -1,0 +1,15 @@
+# Blocking lint gate in CI (.github/workflows/test.yml): hard errors + security rules.
+# E9/F = syntax + pyflakes (undefined names, unused imports)
+# S    = bandit (security), B = bugbear, RUF = ruff's own rules
+[lint]
+select = ["E9", "F", "S", "B", "RUF"]
+
+# S310 (urlopen): the only urlopen is the presigned zip upload in
+# scripts/deploy.py — the URL comes from the Scaleway API, not from user input.
+# New urlopen call sites must be reviewed for an origin check.
+ignore = ["S310"]
+
+[lint.per-file-ignores]
+# Tests: asserts are fine, open() without a context manager is fine in fixtures,
+# hardcoded test tokens are fixtures, not real secrets
+"tests/**" = ["S101", "S105", "S106", "SIM115"]

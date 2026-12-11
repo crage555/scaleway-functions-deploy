@@ -1,0 +1,13 @@
+# Dependabot update PRs: GitHub Actions (SHA-pinned in the workflows) and pip
+# (test tooling only — the deploy SDK tree in scripts/requirements-deploy.txt
+# is intentionally maintained manually with regenerated sha256 hashes).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
