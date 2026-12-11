@@ -1,0 +1,31 @@
+# Test gate for the tooling repo itself. Runs on PRs and pushes to main —
+# the deploy workflow (deploy.yml) is skipped here (no serverless.yml in this
+# repo), so this is the only CI signal protecting the pinned tag (v1).
+name: Test
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test runner (pinned)
+        run: pip install pytest==9.2.0
+
+      - name: Run tests (stdlib only — the Scaleway SDK is imported lazily)
+        run: python3 -m pytest tests/ -q
