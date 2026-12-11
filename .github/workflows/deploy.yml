@@ -1,21 +1,19 @@
-# Reusable workflow + copy-paste template for deploying Scaleway Serverless
-# Functions — WITHOUT serverless-CLI / scw-CLI, using the official Python SDK
-# (hash-pinned via scripts/requirements-deploy.txt).
+# Reusable workflow for deploying Scaleway Serverless Functions — WITHOUT
+# serverless-CLI / scw-CLI, using the official Python SDK (hash-pinned via
+# scripts/requirements-deploy.txt). See README.md.
 #
-# Two usage modes (see README.md):
-#   1. VENDOR (recommended for strangers): copy scripts/ + this workflow into
-#      your repo and run on push.
-#   2. REUSABLE WORKFLOW (for repos that want one shared deploy implementation,
-#      e.g. several private projects of the same owner):
+# Usage (in the CALLER repo — always pin a commit SHA, never @main):
 #        jobs:
 #          deploy:
 #            uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@<commit-sha>
-#      ALWAYS pin a commit SHA, never @main. The workflow checks out the tooling
-#      repo at that pinned ref (github.action_ref) and runs its scripts against
-#      YOUR checkout — your serverless.yml drives the deploy, your secrets are used.
+#            secrets: inherit
+# The workflow checks out this tooling repo at that pinned ref (github.action_ref)
+# and runs its scripts against YOUR checkout — your serverless.yml drives the
+# deploy, your secrets are used.
 #
-# Required repository secrets (in the CALLER repo): SCW_SECRET_KEY, SCW_ACCESS_KEY,
-# SCW_DEFAULT_PROJECT_ID (or SCW_PROJECT_ID), SCW_ORGANIZATION_ID.
+# Required repository secrets (in the CALLER repo): SCW_ACCESS_KEY, SCW_SECRET_KEY,
+# SCW_DEFAULT_PROJECT_ID (or SCW_PROJECT_ID); optional: SCW_ORGANIZATION_ID.
+# Region comes from scwRegion: in serverless.yml (or the workflow inputs).
 # Function secrets live on the Scaleway namespace, never in the repo.
 name: Deploy to Scaleway
 
@@ -51,19 +49,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Vendored mode: scripts/ exists in this repo. Reusable mode: check out the
-      # tooling repo at the SHA the caller pinned in `uses:` (github.action_ref).
-      - name: Locate deploy tooling
-        id: tooling
-        run: |
-          if [ -f scripts/deploy.py ]; then
-            echo "dir=." >> "$GITHUB_OUTPUT"
-          else
-            echo "dir=.deploy-tooling" >> "$GITHUB_OUTPUT"
-          fi
-
+      # Check out this tooling repo at the exact ref the caller pinned in `uses:`
+      # (github.action_ref — a commit SHA, never a branch).
       - uses: actions/checkout@v4
-        if: steps.tooling.outputs.dir == '.deploy-tooling'
         with:
           repository: crage555/scaleway-functions-deploy
           path: .deploy-tooling
@@ -94,7 +82,7 @@ jobs:
       - name: Install Scaleway Python SDK (pinned + hash-verified)
         run: |
           set -e
-          pip install --require-hashes --only-binary=:all: -r "${{ steps.tooling.outputs.dir }}/scripts/requirements-deploy.txt"
+          pip install --require-hashes --only-binary=:all: -r ".deploy-tooling/scripts/requirements-deploy.txt"
           python3 -c "import scaleway; from scaleway.function.v1beta1 import FunctionV1Beta1API; print('scaleway SDK', scaleway.__version__)"
           # Release drift: warn only — bump deliberately and regenerate hashes
           LATEST=$(curl -sL "https://api.github.com/repos/scaleway/scaleway-sdk-python/tags?per_page=1" | grep -o '"name": *"[^"]*"' | head -1 | cut -d'"' -f4)
@@ -144,7 +132,7 @@ jobs:
           # 2 attempts — the scw-CLI first-call hang (2.5-27 min) does not occur
           # with the SDK + its own timeouts. DEPLOY_ROOT points deploy.py at the
           # caller's checkout (serverless.yml + zip source) in reusable mode.
-          TOOLING="${{ steps.tooling.outputs.dir }}"
+          TOOLING=".deploy-tooling"
           for attempt in 1 2; do
             echo "=== deploy attempt ${attempt}/2 ==="
             if timeout -k 10 840 python3 -u "$TOOLING/scripts/deploy.py"; then
