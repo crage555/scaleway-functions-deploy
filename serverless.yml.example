@@ -1,28 +1,28 @@
-# serverless.yml — deklarative Single-Source fuer scripts/deploy.py.
-# Umbenennen zu serverless.yml und anpassen.
+# serverless.yml — declarative single source for scripts/deploy.py.
+# Rename to serverless.yml and adjust.
 #
-# service:   Name des BESTEHENDEN Scaleway-Namespace (Console anlegen).
-#            deploy.py matcht Namespace + Functions per Name und aktualisiert
-#            per ID -> Endpunkt-URLs bleiben erhalten.
-# scwRegion: fr-par (oder nl-ams / pl-waw).
+# service:   name of the EXISTING Scaleway namespace (create it in the Console).
+#            deploy.py matches namespace + functions by name and updates by ID
+#            -> endpoint URLs stay stable.
+# scwRegion: fr-par (or nl-ams / pl-waw).
 #
-# Secrets/Env der Functions leben am NAMESPACE (Console -> Namespace ->
-# Settings), nie in dieser Datei. deploy.py fasst weder Namespace- noch
-# Function-Env an; --prune (Loeschen nicht deklarierter Functions) ist
-# optional und hier NICHT aktiv.
+# Function secrets/env live on the NAMESPACE (Console -> Namespace ->
+# Settings), never in this file. deploy.py touches neither namespace nor
+# function env; --prune (delete functions not declared here) is optional
+# and NOT active here.
 
-service: ns-mein-projekt
+service: ns-my-project
 
 useDotenv: false
 
 provider:
   name: scaleway
-  runtime: python314      # Pre-Flight prueft vor dem Deploy, ob verfuegbar
+  runtime: python314      # pre-flight checks availability before deploy
   scwRegion: fr-par
 
 package:
   patterns:
-    # Deployment-Paket klein halten — ALLES Unnoetige ausschliessen:
+    # Keep the deployment package small — exclude EVERYTHING unnecessary:
     - "!node_modules/**"
     - "!.git/**"
     - "!**/__pycache__/**"
@@ -34,18 +34,18 @@ package:
     - "!deploy-template/**"
     - "!README.md"
     - "!serverless.yml"
-    # Gemeinsamer Code (z. B. mcp_common/) darf NICHT ausgeschlossen werden,
-    # wenn die Handler ihn importieren.
+    # Shared code (e.g. mcp_common/) must NOT be excluded
+    # if the handlers import it.
 
 functions:
-  # Beispiel-Function. handler: <dir>/<file>.<funktion>
-  fct-mein-server:
-    handler: mein-server/handler.handle
-    privacy: public          # Auth macht der Bearer-Check im Handler
+  # Example function. handler: <dir>/<file>.<function>
+  fct-my-server:
+    handler: my-server/handler.handle
+    privacy: public          # auth via bearer check in the handler
     httpOption: redirected   # HTTPS only: HTTP -> 301 redirect
-    sandbox: v2              # v2: gVisor-Isolation, schnellere Cold Starts
+    sandbox: v2              # v2: gVisor isolation, faster cold starts
     memoryLimit: 256
-    minScale: 0              # 0 = kostenoptimiert, Cold Start bewusst
-    maxScale: 2              # harte DoS-Kostenbremse (1-2 empfohlen)
-    timeout: 60s             # nie > 120s (Plugin-Default waere 300s!)
+    minScale: 0              # 0 = cost-optimized, cold start accepted
+    maxScale: 2              # hard DoS cost cap (1-2 recommended)
+    timeout: 60s             # never > 120s (plugin default would be 300s!)
 

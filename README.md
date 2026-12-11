@@ -25,9 +25,9 @@ deploy deterministic.
 
 ## What you get
 
-- `serverless.yml` stays your **declarative single-source** (service / runtime /
-  region / `package.patterns` / functions) — parsed by a small stdlib-only parser,
-  no framework needed.
+- `serverless.yml` stays your **declarative single-source** (`service` /
+  `provider.runtime` / `provider.scwRegion` / `package.patterns` / `functions`) —
+  parsed by a small stdlib-only parser, no framework needed.
 - **Runtime pre-flight:** `list_function_runtimes` verifies `python314` exists in
   the region *before* anything is deployed (same as the official CLI's
   `validateRuntime`) — clear error instead of a mid-deploy failure.
@@ -67,28 +67,34 @@ on:
 jobs:
   deploy:
     uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@<commit-sha>
-    secrets: inherit   # forwards SCW_ACCESS_KEY, SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID, SCW_DEFAULT_REGION
+    secrets: inherit   # forwards SCW_ACCESS_KEY, SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID (+ optional SCW_ORGANIZATION_ID)
 ```
 
 In **your** repo you additionally need:
 
 1. A `serverless.yml` at the repo root (see `serverless.yml.example` in this repo)
-   describing service / runtime / region / `package.patterns` / functions:
+   describing service / provider / `package.patterns` / functions:
 
    ```yaml
-   service: my-service
-   runtime: python314
-   region: fr-par
+   service: ns-my-project          # existing Scaleway namespace
+
+   provider:
+     name: scaleway
+     runtime: python314            # verified in pre-flight before deploy
+     scwRegion: fr-par             # or nl-ams / pl-waw
+
    package:
      patterns:
-       - '!.github/**'
+       - "!.github/**"
+       - "!scripts/**"
+
    functions:
      hello:
        handler: handlers/hello.handler
-       url: true          # public endpoint
+       privacy: public             # public endpoint
      worker:
        handler: handlers/worker.handler
-       # url omitted → private function
+       privacy: private            # no public endpoint
    ```
 
 2. A **Scaleway secret key** for an IAM *application* (not a user) with permission
@@ -99,8 +105,11 @@ In **your** repo you additionally need:
    |---|---|
    | `SCW_ACCESS_KEY` | Access key of the IAM application |
    | `SCW_SECRET_KEY` | Secret key of the IAM application |
-   | `SCW_DEFAULT_PROJECT_ID` | Scaleway project ID |
-   | `SCW_DEFAULT_REGION` | e.g. `fr-par` |
+   | `SCW_DEFAULT_PROJECT_ID` | Scaleway project ID (or use `SCW_PROJECT_ID`) |
+   | `SCW_ORGANIZATION_ID` | Optional — Scaleway organization ID |
+
+   The region is **not** a secret — it comes from `scwRegion:` in `serverless.yml`
+   (or the optional `namespace` / `region` workflow inputs).
 
 Push to `main` — the workflow installs the hash-verified SDK, runs the preflight
 checks, and deploys all functions. Updating the pipeline = bumping the pinned SHA

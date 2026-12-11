@@ -1,13 +1,14 @@
-# CI-Deploy-Only: hash-verifizierte, gepinnte Abhaengigkeiten des Scaleway-SDK
-# (scripts/ ist via package.patterns aus dem Function-Zip ausgeschlossen —
-#  landet nur auf dem Actions-Runner, nie im Deployment-Paket).
-# Installiert im deploy-Job mit:
+# CI deploy only: hash-verified, pinned dependencies of the Scaleway SDK
+# (scripts/ is excluded from the function zip via package.patterns —
+#  it lands only on the Actions runner, never in the deployment package).
+# Installed in the deploy job with:
 #   pip install --require-hashes --only-binary=:all: -r scripts/requirements-deploy.txt
-# Bei Versions-Bump: Datei neu erzeugen (sha256 der Wheels aus dem PyPI-JSON).
-# scaleway==2.15.0: function/v1beta1/api.py + scaleway_core/client.py identisch zu
-# 2.12.0, api.py nur kosmetisch (int-Cast, JSONDecodeError-Guard) — requests.request-
-# Aufruf unveraendert, damit greift der Timeout-Patch in scripts/deploy.py weiter.
-# Aenderung gegenueber 2.12.0: scaleway-core verlangt python-dateutil >=4.0.0,<4.1.0.
+# On version bump: regenerate this file (sha256 of the wheels from the PyPI JSON).
+# scaleway==2.15.0: function/v1beta1/api.py + scaleway_core/client.py identical to
+# 2.12.0, api.py only cosmetic (int cast, JSONDecodeError guard) — the
+# requests.request call is unchanged, so the timeout patch in scripts/deploy.py
+# still applies.
+# Change vs 2.12.0: scaleway-core requires python-dateutil >=4.0.0,<4.1.0.
 
 scaleway==2.15.0 \
     --hash=sha256:ee9927560c776ce080ce8029293a22bd6f4775774faeeb5f8c4e4d299d331647
