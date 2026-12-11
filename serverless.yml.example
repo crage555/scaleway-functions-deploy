@@ -1,0 +1,51 @@
+# serverless.yml — deklarative Single-Source fuer scripts/deploy.py.
+# Umbenennen zu serverless.yml und anpassen.
+#
+# service:   Name des BESTEHENDEN Scaleway-Namespace (Console anlegen).
+#            deploy.py matcht Namespace + Functions per Name und aktualisiert
+#            per ID -> Endpunkt-URLs bleiben erhalten.
+# scwRegion: fr-par (oder nl-ams / pl-waw).
+#
+# Secrets/Env der Functions leben am NAMESPACE (Console -> Namespace ->
+# Settings), nie in dieser Datei. deploy.py fasst weder Namespace- noch
+# Function-Env an; --prune (Loeschen nicht deklarierter Functions) ist
+# optional und hier NICHT aktiv.
+
+service: ns-mein-projekt
+
+useDotenv: false
+
+provider:
+  name: scaleway
+  runtime: python314      # Pre-Flight prueft vor dem Deploy, ob verfuegbar
+  scwRegion: fr-par
+
+package:
+  patterns:
+    # Deployment-Paket klein halten — ALLES Unnoetige ausschliessen:
+    - "!node_modules/**"
+    - "!.git/**"
+    - "!**/__pycache__/**"
+    - "!*.pyc"
+    - "!tests/**"
+    - "!scripts/**"
+    - "!.github/**"
+    - "!docs/**"
+    - "!deploy-template/**"
+    - "!README.md"
+    - "!serverless.yml"
+    # Gemeinsamer Code (z. B. mcp_common/) darf NICHT ausgeschlossen werden,
+    # wenn die Handler ihn importieren.
+
+functions:
+  # Beispiel-Function. handler: <dir>/<file>.<funktion>
+  fct-mein-server:
+    handler: mein-server/handler.handle
+    privacy: public          # Auth macht der Bearer-Check im Handler
+    httpOption: redirected   # HTTPS only: HTTP -> 301 redirect
+    sandbox: v2              # v2: gVisor-Isolation, schnellere Cold Starts
+    memoryLimit: 256
+    minScale: 0              # 0 = kostenoptimiert, Cold Start bewusst
+    maxScale: 2              # harte DoS-Kostenbremse (1-2 empfohlen)
+    timeout: 60s             # nie > 120s (Plugin-Default waere 300s!)
+
