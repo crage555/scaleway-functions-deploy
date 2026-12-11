@@ -34,7 +34,7 @@ package:
     - "!deploy-template/**"
     - "!README.md"
     - "!serverless.yml"
-    # Shared code (e.g. mcp_common/) must NOT be excluded
+    # Shared code (e.g. a common/ package) must NOT be excluded
     # if the handlers import it.
 
 functions:
