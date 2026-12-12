@@ -16,6 +16,9 @@ REQUIREMENTS = open(
     os.path.join(_ROOT, "scripts/requirements-deploy.txt"), encoding="utf-8"
 ).read()
 README = open(os.path.join(_ROOT, "README.md"), encoding="utf-8").read()
+PREFLIGHT = open(
+    os.path.join(_ROOT, "scripts/preflight_sdk.py"), encoding="utf-8"
+).read()
 
 
 def test_workflow_is_reusable_and_callable():
@@ -45,8 +48,9 @@ def test_preflight_probes_sdk_auth_with_access_key():
     # a wrong access key has to fail in preflight, not mid-deploy
     assert "preflight_sdk.py" in WORKFLOW
     assert "SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}" in WORKFLOW
-    assert "list_function_runtimes" in WORKFLOW  # runtime probe folded into preflight
-    assert "IAM application" in WORKFLOW
+    # runtime probe is folded into the SDK preflight script
+    assert "list_function_runtimes" in PREFLIGHT
+    assert "IAM application" in PREFLIGHT
 
 
 def test_workflow_has_no_push_trigger_in_tooling_repo():
