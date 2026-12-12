@@ -40,6 +40,15 @@ def test_preflight_writes_step_summary_with_tool_sha():
     assert "job.workflow_sha" in WORKFLOW
 
 
+def test_preflight_probes_sdk_auth_with_access_key():
+    # SCW_ACCESS_KEY must be validated by an early SDK call, before any update —
+    # a wrong access key has to fail in preflight, not mid-deploy
+    assert "preflight_sdk.py" in WORKFLOW
+    assert "SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}" in WORKFLOW
+    assert "list_function_runtimes" in WORKFLOW  # runtime probe folded into preflight
+    assert "IAM application" in WORKFLOW
+
+
 def test_workflow_has_no_push_trigger_in_tooling_repo():
     # this repo has no serverless.yml — a push trigger would only produce
     # failing runs with zero jobs (job-level `if` always skips here)
