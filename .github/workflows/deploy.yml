@@ -7,7 +7,7 @@
 #          deploy:
 #            uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@<commit-sha>
 #            secrets: inherit
-# The workflow checks out this tooling repo at that pinned ref (github.action_ref)
+# The workflow checks out this tooling repo at that pinned ref (github.workflow_ref)
 # and runs its scripts against YOUR checkout — your serverless.yml drives the
 # deploy, your secrets are used.
 #
@@ -49,12 +49,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4.3.0
 
       # Check out this tooling repo at the exact ref the caller pinned in `uses:`
-      # (github.action_ref — a commit SHA, never a branch).
+      # (github.workflow_ref = the called workflow's ref: a commit SHA, never a
+      #  branch; the action-level ref context would be the checkout action's own SHA).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4.3.0
         with:
           repository: crage555/scaleway-functions-deploy
           path: .deploy-tooling
-          ref: ${{ github.action_ref }}
+          ref: ${{ github.workflow_ref }}
 
       # Namespace + region: inputs override, else read from serverless.yml
       - name: Resolve namespace + region

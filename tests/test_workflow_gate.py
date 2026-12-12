@@ -20,8 +20,11 @@ README = open(os.path.join(_ROOT, "README.md"), encoding="utf-8").read()
 
 def test_workflow_is_reusable_and_callable():
     assert "workflow_call:" in WORKFLOW
-    # consumers pin a ref — the workflow must check the tooling out at that ref
-    assert "ref: ${{ github.action_ref }}" in WORKFLOW
+    # consumers pin a ref — the workflow must check the tooling out at that ref;
+    # in a called workflow that is github.workflow_ref (the action-level ref
+    # context would resolve to the checkout action's own SHA -> "not our ref")
+    assert "ref: ${{ github.workflow_ref }}" in WORKFLOW
+    assert "github.action_ref" not in WORKFLOW
     assert "repository: crage555/scaleway-functions-deploy" in WORKFLOW
 
 
