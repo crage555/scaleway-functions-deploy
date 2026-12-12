@@ -39,8 +39,11 @@ def test_workflow_has_no_push_trigger_in_tooling_repo():
 
 
 def test_workflow_skips_repos_without_serverless_yml():
-    # the tooling repo itself must never deploy itself
-    assert "hashFiles('serverless.yml') != ''" in WORKFLOW
+    # the tooling repo itself must never deploy itself; the guard must be a
+    # STEP check, because hashFiles() is not allowed in a job-level `if`
+    # (the workflow would fail to compile -> 0-job runs in every consumer)
+    assert "hashFiles(" not in WORKFLOW
+    assert "[ ! -f serverless.yml ]" in WORKFLOW
 
 
 def test_sdk_installed_hash_verified_only_binary():
