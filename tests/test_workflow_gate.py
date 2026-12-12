@@ -107,10 +107,12 @@ def test_workflow_uses_unbuffered_python_and_hard_timeouts():
 
 
 def test_readme_documents_reusable_workflow_pinning():
-    assert (
-        "uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@<commit-sha>"
-        in README
+    # pinned to a concrete release tag (v1.x), never a branch
+    assert re.search(
+        r"uses: crage555/scaleway-functions-deploy/\.github/workflows/deploy\.yml@v1\.\d+",
+        README,
     )
+    assert "never `@main`" in README
     assert "secrets: inherit" in README
     assert "serverless.yml.example" in README
 
