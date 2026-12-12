@@ -150,8 +150,10 @@ use `job.workflow_sha` (not `github.action_ref` / `github.workflow_ref`).
 
 ## How the deploy works
 
-1. **Preflight** — secrets present, `list_namespaces` shows your namespace in the
-   region, `list_function_runtimes` confirms the runtime exists.
+1. **Preflight** — secrets present (incl. `SCW_ACCESS_KEY`, validated by an early
+   SDK call via `scripts/preflight_sdk.py`), REST check that the key + project are
+   valid and the namespace is visible, and `list_function_runtimes` confirms the
+   runtime exists in the region.
 2. **Phase 1 (parallel)** — each function is created or updated by name/ID with all
    attributes, then its zip is uploaded via a presigned URL and a build is triggered
    (`redeploy=true`).
