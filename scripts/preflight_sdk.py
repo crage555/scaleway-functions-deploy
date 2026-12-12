@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Preflight (SDK): prove the SCW_ACCESS_KEY/SCW_SECRET_KEY pair works with one
+cheap SDK call BEFORE anything is updated, and verify the runtime exists.
+
+deploy.py re-checks the runtime later (defense in depth); this probe exists so a
+wrong access key fails in preflight, not mid-deploy. The SDK imports are lazy,
+so the test suite can import this module without the SDK installed.
+"""
+
+import os
+import socket
+import sys
+
+socket.setdefaulttimeout(30)  # the SDK calls requests without a timeout
+
+
+def main():
+    missing = [
+        v
+        for v in ("SCW_ACCESS_KEY", "SCW_SECRET_KEY", "SCW_DEFAULT_PROJECT_ID")
+        if not os.environ.get(v)
+    ]
+    if missing:
+        print(f"::error::GitHub secret(s) missing or empty: {', '.join(missing)}")
+        return 1
+    region = os.environ.get("NS_REGION", "fr-par")
+    runtime = os.environ.get("NS_RUNTIME", "python314")
+
+    from scaleway import Client
+    from scaleway.function.v1beta1 import FunctionV1Beta1API
+
+    client = Client(
+        access_key=os.environ["SCW_ACCESS_KEY"],
+        secret_key=os.environ["SCW_SECRET_KEY"],
+        default_project_id=os.environ["SCW_DEFAULT_PROJECT_ID"],
+        default_region=region,
+    )
+    api = FunctionV1Beta1API(client)
+    try:
+        runtimes = api.list_function_runtimes(region=region)
+        api.list_namespaces(region=region)
+    except Exception as e:
+        code = getattr(e, "status_code", None)
+        if code in (401, 403):
+            print(
+                f"::error::SCW_ACCESS_KEY/SCW_SECRET_KEY pair invalid (HTTP {code}) — "
+                "the key must belong to an IAM application, not a user; check IAM scope"
+            )
+        else:
+            print(f"::error::SDK preflight call failed: {type(e).__name__}: {e}")
+        return 1
+    names = sorted(str(getattr(r, "name", "")) for r in runtimes.runtimes)
+    if runtime not in names:
+        print(
+            f"::error::runtime '{runtime}' not available in {region} — "
+            f"available: {', '.join(names)}"
+        )
+        return 1
+    print(
+        f"Preflight OK (SDK): key pair valid, runtime '{runtime}' available in {region}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

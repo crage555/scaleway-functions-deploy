@@ -78,11 +78,12 @@ jobs:
             echo "::error::no namespace/region — set workflow inputs or service:/scwRegion: in serverless.yml"
             exit 1
           fi
-          echo "NS_NAME=$NS_NAME" >> "$GITHUB_ENV"
-          echo "NS_REGION=$NS_REGION" >> "$GITHUB_ENV"
-          echo "Deploy target: namespace $NS_NAME in region $NS_REGION"
           # Machine-readable audit summary on the run page
           NS_RUNTIME=$(sed -n 's/^[[:space:]]*runtime:[[:space:]]*//p' serverless.yml | head -1 | tr -d '[:space:]')
+          echo "NS_NAME=$NS_NAME" >> "$GITHUB_ENV"
+          echo "NS_REGION=$NS_REGION" >> "$GITHUB_ENV"
+          echo "NS_RUNTIME=$NS_RUNTIME" >> "$GITHUB_ENV"
+          echo "Deploy target: namespace $NS_NAME in region $NS_REGION"
           FUNCTIONS=$(sed -n '/^functions:/,$p' serverless.yml | grep -E '^  [A-Za-z0-9_-]+:' | sed 's/:$//;s/^  //' | paste -sd, -)
           {
             echo "## Deploy preflight summary"
@@ -118,7 +119,7 @@ jobs:
           SCW_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID || secrets.SCW_PROJECT_ID }}
         run: |
           set -e
-          for s in SCW_SECRET_KEY SCW_PROJECT_ID; do
+          for s in SCW_ACCESS_KEY SCW_SECRET_KEY SCW_PROJECT_ID; do
             if [ -z "${!s}" ]; then
               echo "::error::GitHub secret $s missing or empty (Settings -> Secrets and variables -> Actions)"
               exit 1
@@ -139,6 +140,18 @@ jobs:
             exit 1
           fi
           echo "Preflight OK: key valid, namespace $NS_NAME visible in $NS_REGION."
+
+      # Preflight (SDK): prove the SCW_ACCESS_KEY/SCW_SECRET_KEY pair works via one
+      # cheap SDK call BEFORE anything is updated — a wrong access key fails here,
+      # not mid-deploy. Also verifies the runtime exists in the region.
+      - name: Preflight — SDK auth probe (access key + runtime)
+        env:
+          SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID || secrets.SCW_PROJECT_ID }}
+          NS_REGION: ${{ env.NS_REGION }}
+          NS_RUNTIME: ${{ env.NS_RUNTIME }}
+        run: python3 ".deploy-tooling/scripts/preflight_sdk.py"
 
       - name: Deploy to Scaleway (Python SDK)
         env:
