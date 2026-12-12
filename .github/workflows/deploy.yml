@@ -15,6 +15,14 @@
 # SCW_DEFAULT_PROJECT_ID (or SCW_PROJECT_ID); optional: SCW_ORGANIZATION_ID.
 # Region comes from scwRegion: in serverless.yml (or the workflow inputs).
 # Function secrets live on the Scaleway namespace, never in the repo.
+#
+# Optional input `bundle`: extra code merged into the function zip root, e.g.
+#   with:
+#     bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
+#   Format: owner/repo@<40-char-sha>[:subdir], ';'-separated — SHA-pin only.
+#   Bundles are validated and fetched via git BEFORE any Scaleway API call;
+#   GITHUB_TOKEN is used for private repos and never logged. `.deploy-tooling/`
+#   and `.bundle-work/` are always excluded from the zip.
 name: Deploy to Scaleway
 
 # No push trigger on purpose: this tooling repo has no serverless.yml, so a
@@ -31,6 +39,10 @@ on:
         type: string
       region:
         description: "Override region (default: scwRegion: from serverless.yml)"
+        required: false
+        type: string
+      bundle:
+        description: "Code bundles merged into the zip root: 'owner/repo@<40-char-sha>[:subdir]', ';'-separated (SHA-pin only, fetched via git before any Scaleway API call)"
         required: false
         type: string
 
@@ -162,6 +174,7 @@ jobs:
           SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID || secrets.SCW_PROJECT_ID }}
           SCW_DEFAULT_REGION: ${{ env.NS_REGION }}
           DEPLOY_ROOT: ${{ github.workspace }}
+          DEPLOY_BUNDLES: ${{ inputs.bundle }}
         run: |
           # -u = unbuffered (log survives a kill); hard timeout 14 min per attempt,
           # 2 attempts — the scw-CLI first-call hang (2.5-27 min) does not occur
