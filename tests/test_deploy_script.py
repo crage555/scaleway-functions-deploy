@@ -282,9 +282,12 @@ def test_deploy_fails_on_namespace_name_mismatch(monkeypatch):
     # a different name must never be used (wrong-namespace deploy)
     _cfg_from_text(monkeypatch, TEST_YML)  # service: ns-test
     api = _FakeApi()
-    api.list_namespaces = lambda **kw: SimpleNamespace(
-        namespaces=[SimpleNamespace(id="ns-1", name="ns-other")]
-    )
+
+    def wrong_ns(**kw):
+        api._rec("list_namespaces", **kw)
+        return SimpleNamespace(namespaces=[SimpleNamespace(id="ns-1", name="ns-other")])
+
+    api.list_namespaces = wrong_ns
     try:
         _run_deploy(api)
     except RuntimeError as e:

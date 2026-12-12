@@ -25,7 +25,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install test runner + linter (hash-pinned)
-        run: pip install --require-hashes --only-binary=:all: -r requirements-test.txt
+        run: "pip install --require-hashes --only-binary=:all: -r requirements-test.txt"
 
       - name: Lint (ruff, config in ruff.toml)
         run: |
