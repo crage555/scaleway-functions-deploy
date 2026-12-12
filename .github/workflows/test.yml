@@ -24,8 +24,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install test runner + linter (pinned)
-        run: pip install pytest==9.2.0 ruff==0.17.7
+      - name: Install test runner + linter (hash-pinned)
+        run: pip install --require-hashes --only-binary=:all: -r requirements-test.txt
 
       - name: Lint (ruff, config in ruff.toml)
         run: |

@@ -263,17 +263,18 @@ def _check_runtime(api, cfg, region):
 def _put_zip(upload_url, secret_key, zip_path, size):
     """Presigned PUT of the zip — mirrors scw-CLI DeployStepFunctionUpload:
     all uploadURL headers + X-Auth-Token, explicit Content-Length, HTTP 200 expected."""
+    # stream the zip from disk (file object as data) instead of reading it
+    # fully into memory — Content-Length is set explicitly below
     with open(zip_path, "rb") as f:
-        data = f.read()
-    req = urllib.request.Request(upload_url.url, data=data, method="PUT")
-    req.add_header("Content-Length", str(size))
-    for name, values in (upload_url.headers or {}).items():
-        for v in values:
-            req.add_header(name, v)
-    req.add_header("X-Auth-Token", secret_key)
-    with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT_S) as resp:
-        if resp.status != 200:
-            raise RuntimeError(f"Zip upload failed: HTTP {resp.status}")
+        req = urllib.request.Request(upload_url.url, data=f, method="PUT")
+        req.add_header("Content-Length", str(size))
+        for name, values in (upload_url.headers or {}).items():
+            for v in values:
+                req.add_header(name, v)
+        req.add_header("X-Auth-Token", secret_key)
+        with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT_S) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"Zip upload failed: HTTP {resp.status}")
 
 
 def _upload_and_redeploy(
@@ -346,10 +347,12 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
     _check_runtime(api, cfg, region)
     _log("first API call: list_namespaces ...")
     ns_resp = call_api(api.list_namespaces, region=region, name=ns_name)
-    ns_list = ns_resp.namespaces
-    if not ns_list:
+    # do not trust the server-side name filter — match client-side, otherwise a
+    # weak filter would deploy into the first namespace of the region
+    ns_match = next((ns for ns in ns_resp.namespaces if ns.name == ns_name), None)
+    if ns_match is None:
         raise RuntimeError(f"Namespace {ns_name} not found (region {region}).")
-    ns_id = ns_list[0].id
+    ns_id = ns_match.id
     _log(f"namespace {ns_name} = {ns_id} ({region})")
 
     # Build the zip outside the repo root (otherwise os.walk picks up the file being created)
@@ -359,10 +362,21 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
         _log(f"zip: {build_zip(cfg, zip_path)} files -> {zip_path}")
         size = os.path.getsize(zip_path)
 
-        fns_resp = call_api(
-            api.list_functions, namespace_id=ns_id, region=region, page_size=100
-        )
-        by_name = {f.name: f.id for f in fns_resp.functions}
+        by_name = {}
+        page = 1
+        while True:
+            fns_resp = call_api(
+                api.list_functions,
+                namespace_id=ns_id,
+                region=region,
+                page_size=100,
+                page=page,
+            )
+            by_name.update({f.name: f.id for f in fns_resp.functions})
+            total = getattr(fns_resp, "total_count", None) or len(by_name)
+            if not fns_resp.functions or len(by_name) >= total:
+                break
+            page += 1
 
         # Phase 1: configure all functions + upload zip + trigger redeploy.
         # Builds run in parallel per function at Scaleway — waiting sequentially
