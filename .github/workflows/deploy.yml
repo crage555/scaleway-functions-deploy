@@ -39,8 +39,10 @@ permissions:
 
 jobs:
   deploy:
-    # skip on PRs and in repos without serverless.yml (e.g. this tooling repo itself)
-    if: github.event_name != 'pull_request' && hashFiles('serverless.yml') != ''
+    # skip on PRs. NOTE: the hashFiles function is NOT allowed in a job-level
+    # `if` (the workflow would fail to compile -> 0-job runs in every
+    # consumer), so the no-serverless.yml guard lives in the first step.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 35   # backstop; each attempt is hard-capped at 14 min
     steps:
@@ -58,6 +60,10 @@ jobs:
       - name: Resolve namespace + region
         run: |
           set -e
+          if [ ! -f serverless.yml ]; then
+            echo "::error::no serverless.yml in the caller repo ($GITHUB_REPOSITORY) — nothing to deploy"
+            exit 1
+          fi
           NS_NAME="${{ inputs.namespace }}"
           NS_REGION="${{ inputs.region }}"
           if [ -z "$NS_NAME" ]; then
