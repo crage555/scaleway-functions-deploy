@@ -13,9 +13,10 @@ We aim to acknowledge reports within 72 hours.
 In scope:
 
 - the reusable workflow `.github/workflows/deploy.yml`
-- `scripts/deploy.py`
-- the hash-pinned dependency tree `scripts/requirements-deploy.txt`
-  (e.g. hash mismatches, tampered wheels, supply-chain issues)
+- the deploy tooling in `scripts/`
+- the hash-pinned dependency trees (`scripts/requirements-deploy.txt`,
+  `requirements-test.txt`) — e.g. hash mismatches, tampered wheels,
+  supply-chain issues
 
 Out of scope:
 
@@ -27,10 +28,11 @@ Out of scope:
 
 ## Supported versions
 
-| Component | Supported |
-|---|---|
-| Workflow | the protected tag `v1` (and later `v1.x` tags) |
-| Scaleway SDK | the pin in `scripts/requirements-deploy.txt` at that tag (currently `scaleway==2.15.0`) |
+Supported = the protected release tags (`v1`, `v1.x`, …) — check the repo's
+[tags](https://github.com/crage555/scaleway-functions-deploy/tags) for the
+latest. The SDK version in use is always the pin inside
+`scripts/requirements-deploy.txt` at that tag; do not read it from this file.
 
 Consumers must always pin a commit SHA or tag in `uses:` — never `@main`.
-When reporting a vulnerability, please state which tag/SHA you run.
+When reporting a vulnerability, please state which tag/SHA you run, so we can
+tell whether it is covered by a supported release.
