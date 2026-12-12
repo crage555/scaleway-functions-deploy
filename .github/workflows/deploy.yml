@@ -46,12 +46,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35   # backstop; each attempt is hard-capped at 14 min
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Check out this tooling repo at the exact ref the caller pinned in `uses:`
       # (github.workflow_ref = the called workflow's ref: a commit SHA, never a
       #  branch; the action-level ref context would be the checkout action's own SHA).
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: crage555/scaleway-functions-deploy
           path: .deploy-tooling
