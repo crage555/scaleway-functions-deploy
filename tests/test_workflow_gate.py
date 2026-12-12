@@ -48,9 +48,10 @@ def test_every_secret_checked_in_bash_preflight_is_mapped_to_env():
     # must map it too, otherwise ${!SCW_ACCESS_KEY} is always empty and every
     # run fails "missing or empty"
     assert "for s in SCW_ACCESS_KEY SCW_SECRET_KEY SCW_PROJECT_ID; do" in WORKFLOW
+    # env block of the bash preflight step (up to its run:) must map every name
+    preflight_env = WORKFLOW.split("- name: Preflight\n", 1)[1].split("run:", 1)[0]
     for secret in ("SCW_ACCESS_KEY", "SCW_SECRET_KEY", "SCW_PROJECT_ID"):
-        # mapped in the bash preflight step AND in the SDK probe step
-        assert WORKFLOW.count(f"{secret}: ${{{{ secrets.") >= 2, secret
+        assert f"{secret}: ${{{{ secrets." in preflight_env, secret
 
 
 def test_preflight_probes_sdk_auth_with_access_key():
