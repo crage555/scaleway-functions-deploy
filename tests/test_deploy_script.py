@@ -527,3 +527,170 @@ def test_root_and_yml_honor_deploy_root_env(monkeypatch, tmp_path):
     importlib.reload(deploy)
     assert deploy.ROOT == _ROOT
     assert deploy.YML == os.path.join(_ROOT, "serverless.yml")
+
+
+# --- Bundles (v1.4): parse/validate, git fetch, zip merge ---
+
+SHA = "a" * 40
+
+
+def test_parse_bundles_valid_single_multi_subdir():
+    bs = deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}")
+    assert bs == [
+        {
+            "owner": "crage555",
+            "repo": "scaleway-mcp-common",
+            "sha": SHA,
+            "subdir": None,
+            "src": None,
+        }
+    ]
+    bs = deploy.parse_bundles(f"o/r@{SHA.upper()}:scw_mcp ; o2/r2@{'b' * 40} ;")
+    assert bs[0]["sha"] == SHA and bs[0]["subdir"] == "scw_mcp"
+    assert bs[1]["owner"] == "o2" and bs[1]["subdir"] is None
+    assert deploy.parse_bundles("") == []
+    assert deploy.parse_bundles("  ; ; ") == []
+
+
+def test_parse_bundles_rejects_non_sha():
+    for bad in (
+        "o/r@v1.4",  # Tag statt SHA
+        f"o/r@{'a' * 39}",  # zu kurz
+        f"o/r@{'g' * 40}",  # nicht hex
+        "o/r",  # ohne @sha
+        "o/r@" + SHA + ":sub dir!",  # kaputter subdir
+        "https://github.com/o/r.git@" + SHA,
+    ):
+        try:
+            deploy.parse_bundles(bad)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError(f"sollte ablehnen: {bad}")
+
+
+def test_git_env_token_via_git_config_not_argv(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-token-123")
+    env = deploy._git_env()
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
+    assert "secret-token-123" in env["GIT_CONFIG_VALUE_0"]
+    assert "secret-token-123" not in env.get("GIT_CONFIG_KEY_0", "")
+    monkeypatch.delenv("GITHUB_TOKEN")
+    assert "GIT_CONFIG_COUNT" not in deploy._git_env()
+
+
+def test_run_git_redacts_token_in_error(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-token-123")
+
+    class _P:
+        returncode = 128
+        stderr = "fatal: Authentication failed for secret-token-123"
+
+    monkeypatch.setattr(deploy.subprocess, "run", lambda *a, **k: _P())
+    try:
+        deploy._run_git(["fetch"], ".", {})
+    except RuntimeError as e:
+        assert "secret-token-123" not in str(e)
+        assert "***" in str(e)
+    else:
+        raise AssertionError("sollte RuntimeError werfen")
+
+
+def test_fetch_bundles_uses_exact_sha_and_checks_subdir(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_run_git(args, cwd, env):
+        calls.append(list(args))
+        if args[:2] == ["remote", "add"]:
+            assert args[3] == "https://github.com/o/r.git"
+        if args[0] == "checkout":
+            os.makedirs(os.path.join(cwd, "pkg"), exist_ok=True)
+            open(os.path.join(cwd, "pkg", "mod.py"), "w").write("x=1")
+
+    monkeypatch.setattr(deploy, "_run_git", fake_run_git)
+    bs = deploy.parse_bundles(f"o/r@{SHA}:pkg")
+    out = deploy.fetch_bundles(bs, str(tmp_path / "work"))
+    assert out[0]["src"].endswith(os.path.join("bundle-0", "pkg"))
+    fetch_call = next(c for c in calls if c[0] == "fetch")
+    assert SHA in fetch_call and "--depth" in fetch_call
+    # kaputter subdir -> fail-fast
+    bs2 = deploy.parse_bundles(f"o/r@{SHA}:missing")
+    try:
+        deploy.fetch_bundles(bs2, str(tmp_path / "work2"))
+    except RuntimeError as e:
+        assert "missing" in str(e)
+    else:
+        raise AssertionError("sollte RuntimeError werfen")
+
+
+def test_build_zip_merges_bundle_into_root_and_excludes_tooling_dirs(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "handler.py").write_text("h=1")
+    (tmp_path / ".deploy-tooling").mkdir()
+    (tmp_path / ".deploy-tooling" / "x.py").write_text("tooling")
+    (tmp_path / ".bundle-work").mkdir()
+    (tmp_path / ".bundle-work" / "y.py").write_text("work")
+    bundle_src = tmp_path / "bundle-src"
+    (bundle_src / "scw_mcp").mkdir(parents=True)
+    (bundle_src / "scw_mcp" / "__init__.py").write_text("v=1")
+    bundles = [
+        {"owner": "o", "repo": "r", "sha": SHA, "subdir": None, "src": str(bundle_src)}
+    ]
+    dest = str(tmp_path / "b.zip")
+    n = deploy.build_zip({"excludes": []}, dest, bundles)
+    names = zipfile.ZipFile(dest).namelist()
+    assert n == len(names)
+    assert "scw_mcp/__init__.py" in names  # bundle im Zip-Root
+    assert "handler.py" in names
+    assert not any(x.startswith(".deploy-tooling") for x in names)
+    assert not any(x.startswith(".bundle-work") for x in names)
+
+
+def test_build_zip_fails_fast_on_bundle_collision(tmp_path, monkeypatch):
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "handler.py").write_text("repo")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "handler.py").write_text("bundle")
+    bundles = [{"owner": "o", "repo": "r", "sha": SHA, "subdir": None, "src": str(src)}]
+    try:
+        deploy.build_zip({"excludes": []}, str(tmp_path / "b.zip"), bundles)
+    except RuntimeError as e:
+        assert "collision" in str(e) and "handler.py" in str(e)
+    else:
+        raise AssertionError("sollte fail-fast bei Kollision")
+
+
+def test_deploy_validates_bundles_before_any_api_call(monkeypatch):
+    api = _FakeApi()
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.setattr(deploy, "BUNDLE_SPEC", "o/r@v1.4")  # Tag statt SHA
+    try:
+        _run_deploy(api)
+    except RuntimeError as e:
+        assert "invalid bundle" in str(e)
+    else:
+        raise AssertionError("sollte vor API-Call fehlschlagen")
+    assert api.calls == []  # kein Scaleway-API-Call passiert
+
+
+def test_deploy_fetches_bundle_and_merges_into_zip(monkeypatch, tmp_path):
+    api = _FakeApi()
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.setattr(deploy, "BUNDLE_SPEC", f"o/r@{SHA}")
+    bundle_src = tmp_path / "b0"
+    (bundle_src / "scw_mcp").mkdir(parents=True)
+    (bundle_src / "scw_mcp" / "__init__.py").write_text("v=1")
+    monkeypatch.setattr(
+        deploy,
+        "fetch_bundles",
+        lambda bundles, work: [dict(b, src=str(bundle_src)) for b in bundles],
+    )
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    puts = _run_deploy(api)
+    names = zipfile.ZipFile(__import__("io").BytesIO(puts[0]["zip_bytes"])).namelist()
+    assert "scw_mcp/__init__.py" in names
+    assert f"o/r@{SHA}" in summary.read_text()
