@@ -28,6 +28,8 @@ not declared in the yml)
 import fnmatch
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -41,6 +43,19 @@ ROOT = os.environ.get("DEPLOY_ROOT") or os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))
 )
 YML = os.environ.get("DEPLOY_YML") or os.path.join(ROOT, "serverless.yml")
+
+# Bundles (v1.4): DEPLOY_BUNDLES = "owner/repo@<40-char-sha>[:subdir];..." —
+# SHA-Pin only. Werden VOR jedem Scaleway-API-Call validiert + via git gefetcht
+# und von build_zip ins Zip-Root gemergt (fail-fast bei Kollision).
+BUNDLE_SPEC = os.environ.get("DEPLOY_BUNDLES", "")
+BUNDLE_WORK = os.environ.get("DEPLOY_BUNDLE_WORK_DIR") or os.path.join(
+    ROOT, ".bundle-work"
+)
+# landen NIEMALS im Zip (Tooling-/Bundle-Arbeitsverzeichnisse = Leak-Vektor)
+ALWAYS_EXCLUDED = [".deploy-tooling/**", ".bundle-work/**"]
+BUNDLE_RE = re.compile(
+    r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)@([0-9a-fA-F]{40})(?::([A-Za-z0-9_./-]+))?$"
+)
 
 CONNECT_TIMEOUT_S = 10  # TCP/TLS connect
 READ_TIMEOUT_S = 60  # waiting for the response (API calls)
@@ -124,19 +139,148 @@ def _excluded(rel, patterns):
     return False
 
 
-def build_zip(cfg, dest):
-    """Zip like package.patterns (negations only — everything else is included)."""
+def parse_bundles(spec):
+    """DEPLOY_BUNDLES parsen + validieren: owner/repo@<40-char-sha>[:subdir],
+    ';'-getrennt. SHA-Pin only — Tags/Branches werden abgelehnt."""
+    bundles = []
+    for part in (spec or "").split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        m = BUNDLE_RE.match(part)
+        if not m:
+            raise RuntimeError(
+                f"invalid bundle '{part}' — erwartet "
+                "owner/repo@<40-stelliger-commit-sha>[:subdir] (';' als Trenner, SHA-Pin Pflicht)"
+            )
+        owner, repo, sha, subdir = m.groups()
+        bundles.append(
+            {
+                "owner": owner,
+                "repo": repo,
+                "sha": sha.lower(),
+                "subdir": subdir or None,
+                "src": None,
+            }
+        )
+    return bundles
+
+
+def _git_env():
+    """Env fuer git — GITHUB_TOKEN (private repos) via GIT_CONFIG_* env vars,
+    damit das Token weder in argv noch in Logs landet."""
+    env = dict(os.environ)
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if token:
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "http.https://github.com/.extraheader"
+        env["GIT_CONFIG_VALUE_0"] = f"Authorization: Bearer {token}"
+    return env
+
+
+GIT_BIN = shutil.which("git") or "git"
+
+
+def _run_git(args, cwd, env):
+    proc = subprocess.run(
+        [GIT_BIN, *args], cwd=cwd, env=env, capture_output=True, text=True
+    )
+    if proc.returncode != 0:
+        token = os.environ.get("GITHUB_TOKEN", "")
+        err = proc.stderr
+        if token:
+            err = err.replace(token, "***")  # Token nie im Log
+        raise RuntimeError(
+            f"git {' '.join(args)} fehlgeschlagen (rc={proc.returncode}): {err.strip()[:500]}"
+        )
+
+
+def fetch_bundles(bundles, work_dir=BUNDLE_WORK):
+    """Bundles via git (depth 1, exakter SHA) nach work_dir fetchen."""
+    os.makedirs(work_dir, exist_ok=True)
+    env = _git_env()
+    for i, b in enumerate(bundles):
+        dest = os.path.join(work_dir, f"bundle-{i}")
+        if os.path.exists(dest):
+            shutil.rmtree(dest)
+        os.makedirs(dest)
+        url = f"https://github.com/{b['owner']}/{b['repo']}.git"
+        _run_git(["init", "-q"], dest, env)
+        _run_git(["remote", "add", "origin", url], dest, env)
+        _run_git(["fetch", "-q", "--depth", "1", "origin", b["sha"]], dest, env)
+        _run_git(["checkout", "-q", "--detach", "FETCH_HEAD"], dest, env)
+        src = os.path.join(dest, b["subdir"]) if b["subdir"] else dest
+        if not os.path.isdir(src):
+            raise RuntimeError(
+                f"bundle {b['owner']}/{b['repo']}@{b['sha']}: subdir '{b['subdir']}' nicht gefunden"
+            )
+        b["src"] = src
+        sub = f":{b['subdir']}" if b["subdir"] else ""
+        _log(f"bundle {b['owner']}/{b['repo']}@{b['sha']}{sub} gefetcht")
+    return bundles
+
+
+def _bundle_summary(bundles):
+    """Pro Bundle eine Zeile in die Step-Summary (auditierbar auf der Run-Seite)."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as f:
+        f.write("## Bundles (SHA-gepinnt)\n")
+        for b in bundles:
+            sub = f" (subdir `{b['subdir']}`)" if b["subdir"] else ""
+            f.write(f"- `{b['owner']}/{b['repo']}@{b['sha']}`{sub}\n")
+
+
+def build_zip(cfg, dest, bundles=None):
+    """Zip like package.patterns (negations only — everything else is included);
+    Bundle-Verzeichnisse werden ins Zip-Root gemergt, Kollision -> fail-fast."""
+    bundles = bundles or []
+    patterns = list(cfg["excludes"]) + ALWAYS_EXCLUDED
+    seen = {}
     n = 0
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+        for b in bundles:
+            for dirpath, dirnames, filenames in os.walk(b["src"]):
+                dirnames[:] = [
+                    d
+                    for d in dirnames
+                    if d not in ("node_modules", ".git", "__pycache__")
+                ]
+                for f in filenames:
+                    full = os.path.join(dirpath, f)
+                    rel = os.path.relpath(full, b["src"])
+                    if rel in seen:
+                        raise RuntimeError(
+                            f"bundle collision: '{rel}' doppelt "
+                            f"({seen[rel]} vs bundle {b['owner']}/{b['repo']})"
+                        )
+                    seen[rel] = f"bundle {b['owner']}/{b['repo']}"
+                    z.write(full, rel)
+                    n += 1
         for dirpath, dirnames, filenames in os.walk(ROOT):
             dirnames[:] = [
-                d for d in dirnames if d not in ("node_modules", ".git", "__pycache__")
+                d
+                for d in dirnames
+                if d
+                not in (
+                    "node_modules",
+                    ".git",
+                    "__pycache__",
+                    ".deploy-tooling",
+                    ".bundle-work",
+                )
             ]
             for f in filenames:
                 full = os.path.join(dirpath, f)
                 rel = os.path.relpath(full, ROOT)
-                if _excluded(rel, cfg["excludes"]):
+                if _excluded(rel, patterns):
                     continue
+                if rel in seen:
+                    raise RuntimeError(
+                        f"bundle collision: '{rel}' existiert bereits im Repo ({seen[rel]})"
+                    )
+                seen[rel] = "repo"
                 z.write(full, rel)
                 n += 1
     return n
@@ -339,6 +483,12 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
     with open(YML, encoding="utf-8") as f:
         cfg = parse_serverless_yml(f.read())
     region, ns_name = cfg["region"], cfg["service"]
+    # Bundles VOR jedem Scaleway-API-Call validieren + fetchen (fail-fast bei
+    # kaputtem Spec, bevor irgendwas am Namespace passiert)
+    bundles = parse_bundles(BUNDLE_SPEC)
+    if bundles:
+        bundles = fetch_bundles(bundles, BUNDLE_WORK)
+        _bundle_summary(bundles)
     if api is None or client is None:
         client, api = make_api()
     if put_zip is None:
@@ -359,7 +509,7 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
     fd, zip_path = tempfile.mkstemp(suffix=".zip", prefix="deploy-bundle-")
     os.close(fd)
     try:
-        _log(f"zip: {build_zip(cfg, zip_path)} files -> {zip_path}")
+        _log(f"zip: {build_zip(cfg, zip_path, bundles)} files -> {zip_path}")
         size = os.path.getsize(zip_path)
 
         by_name = {}

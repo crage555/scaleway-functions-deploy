@@ -130,3 +130,23 @@ def test_example_yml_parses_and_excludes_tooling():
     assert cfg["functions"], "example must declare at least one function"
     assert "scripts/**" in cfg["excludes"]
     assert ".github/**" in cfg["excludes"]
+
+
+def test_workflow_bundle_input_sha_pinned_and_wired(monkey=None):
+    # v1.4: optionaler bundle-Input, SHA-Pin only, vor jedem Scaleway-API-Call
+    assert "bundle:" in WORKFLOW
+    assert "owner/repo@<40-char-sha>[:subdir]" in WORKFLOW
+    # Deploy-Step reicht den Input an deploy.py durch
+    deploy_step = WORKFLOW.split("- name: Deploy to Scaleway (Python SDK)", 1)[1]
+    assert "DEPLOY_BUNDLES: ${{ inputs.bundle }}" in deploy_step
+
+
+def test_deploy_script_validates_bundle_spec_before_api(monkey=None):
+    src = open(os.path.join(_ROOT, "scripts/deploy.py"), encoding="utf-8").read()
+    # parse_bundles + fetch_bundles laufen VOR make_api()/_check_runtime
+    body = src.split("def deploy(", 1)[1]
+    assert body.index("parse_bundles(BUNDLE_SPEC)") < body.index(
+        "client, api = make_api()"
+    )
+    assert '".deploy-tooling/**"' in src and '".bundle-work/**"' in src
+    assert "GITHUB_STEP_SUMMARY" in src  # Step-Summary pro Bundle

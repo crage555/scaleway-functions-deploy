@@ -117,6 +117,30 @@ Push to `main` — the workflow installs the hash-verified SDK, runs the preflig
 checks, and deploys all functions. Updating the pipeline = bumping the pinned tag
 (e.g. `@v1.3` → `@v1.4`) after reviewing the diff between the tags.
 
+### Bundling shared code (`bundle:` input, v1.4+)
+
+Merge additional code into the function zip root — e.g. the shared
+[`scw_mcp`](https://github.com/crage555/scaleway-mcp-common) package:
+
+```yaml
+jobs:
+  deploy:
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.4
+    secrets: inherit
+    with:
+      bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
+```
+
+- Format: `owner/repo@<40-char-commit-sha>[:subdir]`, multiple bundles
+  `;`-separated. **SHA-pin only** — tags/branches are rejected.
+- Bundles are validated and fetched via `git` (`--depth 1` at the exact SHA)
+  **before any Scaleway API call**; `GITHUB_TOKEN` is used for private repos
+  (passed via `GIT_CONFIG_*`, never in argv or logs).
+- `build_zip` merges each bundle into the zip root and fails fast on a path
+  collision with repo files or another bundle.
+- `.deploy-tooling/` and `.bundle-work/` are **always excluded** from the zip.
+- Every bundle is listed with its SHA in the job's step summary.
+
 ### Consumer checklist
 
 - [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.3`) — never `@main`
