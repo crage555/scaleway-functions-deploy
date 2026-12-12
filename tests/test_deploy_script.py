@@ -722,3 +722,22 @@ def test_build_zip_applies_package_patterns_to_bundle_files(tmp_path, monkeypatc
     assert (
         "pyproject.toml" not in names
     )  # im Caller ausgeschlossen -> Bundle-Datei faellt weg
+
+
+def test_parse_bundles_rejects_path_traversal_subdir():
+    for bad in (
+        f"o/r@{SHA}:../..",
+        f"o/r@{SHA}:..",
+        f"o/r@{SHA}:/etc",
+        f"o/r@{SHA}:a/../../b",
+        f"o/r@{SHA}:a\\b",
+    ):
+        try:
+            deploy.parse_bundles(bad)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError(f"sollte ablehnen: {bad}")
+    # erlaubte subdirs bleiben gültig
+    assert deploy.parse_bundles(f"o/r@{SHA}:scw_mcp")[0]["subdir"] == "scw_mcp"
+    assert deploy.parse_bundles(f"o/r@{SHA}:a/b")[0]["subdir"] == "a/b"

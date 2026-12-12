@@ -57,6 +57,21 @@ BUNDLE_RE = re.compile(
     r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)@([0-9a-fA-F]{40})(?::([A-Za-z0-9_./-]+))?$"
 )
 
+
+# subdir darf keine Pfad-Travellersegmente enthalten ('..', führendes '/') —
+# sonst liesse sich das Bundle-src auesserhalb des Checkouts zeigen und
+# build_zip wuerde fremde Runner-Dateien ins Function-Zip packen.
+def _safe_subdir(subdir):
+    if subdir is None:
+        return None
+    if subdir.startswith("/") or "\\" in subdir:
+        return None
+    parts = [p for p in subdir.split("/") if p not in ("", ".")]
+    if any(p == ".." for p in parts):
+        return None
+    return "/".join(parts) or None
+
+
 CONNECT_TIMEOUT_S = 10  # TCP/TLS connect
 READ_TIMEOUT_S = 60  # waiting for the response (API calls)
 UPLOAD_TIMEOUT_S = 120  # presigned PUT of the zip
@@ -154,12 +169,17 @@ def parse_bundles(spec):
                 "owner/repo@<40-stelliger-commit-sha>[:subdir] (';' als Trenner, SHA-Pin Pflicht)"
             )
         owner, repo, sha, subdir = m.groups()
+        subdir = _safe_subdir(subdir)
+        if m.group(4) is not None and subdir is None:
+            raise RuntimeError(
+                f"invalid bundle subdir in '{part}' — keine '..'/absoluten Pfade erlaubt"
+            )
         bundles.append(
             {
                 "owner": owner,
                 "repo": repo,
                 "sha": sha.lower(),
-                "subdir": subdir or None,
+                "subdir": subdir,
                 "src": None,
             }
         )
@@ -210,6 +230,13 @@ def fetch_bundles(bundles, work_dir=BUNDLE_WORK):
         _run_git(["fetch", "-q", "--depth", "1", "origin", b["sha"]], dest, env)
         _run_git(["checkout", "-q", "--detach", "FETCH_HEAD"], dest, env)
         src = os.path.join(dest, b["subdir"]) if b["subdir"] else dest
+        # Containment: src muss innerhalb des Bundle-Checkouts liegen
+        if os.path.realpath(src) != os.path.realpath(dest) and not os.path.realpath(
+            src
+        ).startswith(os.path.realpath(dest) + os.sep):
+            raise RuntimeError(
+                f"bundle {b['owner']}/{b['repo']}@{b['sha']}: subdir '{b['subdir']}' verlässt den Checkout"
+            )
         if not os.path.isdir(src):
             raise RuntimeError(
                 f"bundle {b['owner']}/{b['repo']}@{b['sha']}: subdir '{b['subdir']}' nicht gefunden"
