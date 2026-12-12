@@ -234,7 +234,9 @@ def _bundle_summary(bundles):
 
 def build_zip(cfg, dest, bundles=None):
     """Zip like package.patterns (negations only — everything else is included);
-    Bundle-Verzeichnisse werden ins Zip-Root gemergt, Kollision -> fail-fast."""
+    Bundle-Verzeichnisse werden ins Zip-Root gemergt, Kollision -> fail-fast.
+    package.patterns + ALWAYS_EXCLUDED gelten auch fuer Bundle-Dateien (ein
+    Bundle-tests/** oder .github/** landet nicht ungefiltert im Zip)."""
     bundles = bundles or []
     patterns = list(cfg["excludes"]) + ALWAYS_EXCLUDED
     seen = {}
@@ -250,6 +252,8 @@ def build_zip(cfg, dest, bundles=None):
                 for f in filenames:
                     full = os.path.join(dirpath, f)
                     rel = os.path.relpath(full, b["src"])
+                    if _excluded(rel, patterns):
+                        continue  # patterns gelten fuer Bundle-Dateien ebenso
                     if rel in seen:
                         raise RuntimeError(
                             f"bundle collision: '{rel}' doppelt "
