@@ -43,6 +43,16 @@ def test_preflight_writes_step_summary_with_tool_sha():
     assert "job.workflow_sha" in WORKFLOW
 
 
+def test_every_secret_checked_in_bash_preflight_is_mapped_to_env():
+    # regression for #23: the bash loop checks SCW_ACCESS_KEY but the step env
+    # must map it too, otherwise ${!SCW_ACCESS_KEY} is always empty and every
+    # run fails "missing or empty"
+    assert "for s in SCW_ACCESS_KEY SCW_SECRET_KEY SCW_PROJECT_ID; do" in WORKFLOW
+    for secret in ("SCW_ACCESS_KEY", "SCW_SECRET_KEY", "SCW_PROJECT_ID"):
+        # mapped in the bash preflight step AND in the SDK probe step
+        assert WORKFLOW.count(f"{secret}: ${{{{ secrets.") >= 2, secret
+
+
 def test_preflight_probes_sdk_auth_with_access_key():
     # SCW_ACCESS_KEY must be validated by an early SDK call, before any update —
     # a wrong access key has to fail in preflight, not mid-deploy
