@@ -694,3 +694,31 @@ def test_deploy_fetches_bundle_and_merges_into_zip(monkeypatch, tmp_path):
     names = zipfile.ZipFile(__import__("io").BytesIO(puts[0]["zip_bytes"])).namelist()
     assert "scw_mcp/__init__.py" in names
     assert f"o/r@{SHA}" in summary.read_text()
+
+
+def test_build_zip_applies_package_patterns_to_bundle_files(tmp_path, monkeypatch):
+    # Bundle-Dateien duerfen nicht ungefiltert ins Zip: tests/**/.github/** des
+    # Bundles fallen unter die package.patterns des Caller-Repos.
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "handler.py").write_text("h=1")
+    src = tmp_path / "src"
+    (src / "scw_mcp").mkdir(parents=True)
+    (src / "scw_mcp" / "__init__.py").write_text("v=1")
+    (src / "tests").mkdir()
+    (src / "tests" / "t.py").write_text("t")
+    (src / ".github").mkdir()
+    (src / ".github" / "w.yml").write_text("w")
+    (src / "pyproject.toml").write_text("p")
+    bundles = [{"owner": "o", "repo": "r", "sha": SHA, "subdir": None, "src": str(src)}]
+    cfg = {"excludes": ["tests/**", ".github/**", "pyproject.toml"]}
+    names = zipfile.ZipFile(
+        deploy.build_zip(cfg, str(tmp_path / "b.zip"), bundles)
+        and str(tmp_path / "b.zip")
+    ).namelist()
+    assert "scw_mcp/__init__.py" in names
+    assert "handler.py" in names
+    assert not any(x.startswith("tests/") for x in names)
+    assert not any(x.startswith(".github/") for x in names)
+    assert (
+        "pyproject.toml" not in names
+    )  # im Caller ausgeschlossen -> Bundle-Datei faellt weg
