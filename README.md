@@ -56,7 +56,7 @@ deploy deterministic.
 ## Usage
 
 Reference this repo as a **reusable workflow**, pinned to a release tag (current:
-**`v1.3`** — check the repo's [tags](https://github.com/crage555/scaleway-functions-deploy/tags)
+**`v1.4.1`** — `bundle:` input requires v1.4+ — check the repo's [tags](https://github.com/crage555/scaleway-functions-deploy/tags)
 for newer; always pin a tag/SHA, never `@main`):
 
 ```yaml
@@ -68,7 +68,7 @@ on:
 
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.3
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.4.1
     secrets: inherit   # forwards SCW_ACCESS_KEY, SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID (+ optional SCW_ORGANIZATION_ID)
 ```
 
@@ -115,7 +115,7 @@ In **your** repo you additionally need:
 
 Push to `main` — the workflow installs the hash-verified SDK, runs the preflight
 checks, and deploys all functions. Updating the pipeline = bumping the pinned tag
-(e.g. `@v1.3` → `@v1.4`) after reviewing the diff between the tags.
+(e.g. `@v1.3` → `@v1.4.1`) after reviewing the diff between the tags.
 
 ### Bundling shared code (`bundle:` input, v1.4+)
 
@@ -125,7 +125,7 @@ Merge additional code into the function zip root — e.g. the shared
 ```yaml
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.4
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.4.1
     secrets: inherit
     with:
       bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
@@ -143,7 +143,7 @@ jobs:
 
 ### Consumer checklist
 
-- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.3`) — never `@main`
+- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.4.1`) — never `@main`
 - [ ] `serverless.yml` at your repo root (start from `serverless.yml.example`)
 - [ ] Parsed fields: `service`, `provider.name` / `provider.runtime` /
   `provider.scwRegion`, `package.patterns` (double-quoted `"!…"` excludes), and per
