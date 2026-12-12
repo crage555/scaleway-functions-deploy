@@ -129,6 +129,22 @@ after reviewing the diff.
 Every HTTP call runs with a hard timeout and 4× retry on network errors / HTTP 5xx;
 the whole deploy is retried once after a 60 s pause.
 
+## Maintainer notes (reusable-workflow mechanics)
+
+Two GitHub Actions pitfalls are encoded in `.github/workflows/deploy.yml` and
+guarded by `tests/test_workflow_gate.py` — do not reintroduce them:
+
+- **`hashFiles()` is not allowed in a job-level `if`** — the workflow fails to
+  compile and every caller run dies with 0 jobs. The job-level `if` only skips
+  PRs (`github.event_name != 'pull_request'`); the "no `serverless.yml` in the
+  caller repo" guard lives in the first step (`if [ ! -f serverless.yml ]`).
+- **The tooling checkout must use `job.workflow_sha`** — in a called
+  (reusable) workflow, `github.action_ref` resolves to the checkout action's
+  own SHA and `github.workflow_ref` to the full ref path
+  (`owner/repo/.github/workflows/deploy.yml@sha`); both fail as a checkout
+  `ref` ("not our ref" / "invalid refspec"). `job.workflow_sha` is exactly the
+  commit SHA the caller pinned in `uses:`.
+
 ## Security notes
 
 - The SDK is installed with `--require-hashes --only-binary=:all:` from
