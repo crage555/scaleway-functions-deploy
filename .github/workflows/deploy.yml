@@ -97,13 +97,17 @@ jobs:
       # Official Scaleway Python SDK, pinned + sha256-hash-verified.
       # Runner-only — never in the function zip (scripts/** excluded via package.patterns).
       - name: Install Scaleway Python SDK (pinned + hash-verified)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -e
           pip install --require-hashes --only-binary=:all: -r ".deploy-tooling/scripts/requirements-deploy.txt"
           python3 -c "import scaleway; from scaleway.function.v1beta1 import FunctionV1Beta1API; print('scaleway SDK', scaleway.__version__)"
-          # Release drift: warn only — bump deliberately and regenerate hashes
-          LATEST=$(curl -sL "https://api.github.com/repos/scaleway/scaleway-sdk-python/tags?per_page=1" | grep -o '"name": *"[^"]*"' | head -1 | cut -d'"' -f4)
-          if [ "$LATEST" != "2.15.0" ]; then
+          # Release drift: warn only — bump deliberately and regenerate hashes.
+          # Authenticated call (higher rate limit than shared CI egress IPs);
+          # skip the warning if the lookup failed (empty LATEST).
+          LATEST=$(curl -sL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/scaleway/scaleway-sdk-python/tags?per_page=1" | grep -o '"name": *"[^"]*"' | head -1 | cut -d'"' -f4)
+          if [ -n "$LATEST" ] && [ "$LATEST" != "2.15.0" ]; then
             echo "::warning::scaleway-sdk-python ${LATEST} is newer than pinned 2.15.0 — bump deliberately (check delta + regenerate requirements hashes)"
           fi
 

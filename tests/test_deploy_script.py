@@ -277,6 +277,54 @@ def test_deploy_fails_when_namespace_missing(monkeypatch):
         raise AssertionError("missing namespace must raise RuntimeError")
 
 
+def test_deploy_fails_on_namespace_name_mismatch(monkeypatch):
+    # the server-side name filter must not be trusted: a returned namespace with
+    # a different name must never be used (wrong-namespace deploy)
+    _cfg_from_text(monkeypatch, TEST_YML)  # service: ns-test
+    api = _FakeApi()
+    api.list_namespaces = lambda **kw: SimpleNamespace(
+        namespaces=[SimpleNamespace(id="ns-1", name="ns-other")]
+    )
+    try:
+        _run_deploy(api)
+    except RuntimeError as e:
+        assert "ns-test" in str(e)
+    else:
+        raise AssertionError("namespace name mismatch must raise RuntimeError")
+    assert [m for m, _ in api.calls] == ["list_function_runtimes", "list_namespaces"]
+
+
+def test_deploy_paginates_list_functions(monkeypatch):
+    # >100 functions in the namespace: all pages must be read before matching
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi()
+    pages = {
+        1: SimpleNamespace(
+            functions=[SimpleNamespace(name="fct-a", id="id-a")], total_count=3
+        ),
+        2: SimpleNamespace(
+            functions=[SimpleNamespace(name="fct-b", id="id-b")], total_count=3
+        ),
+        3: SimpleNamespace(
+            functions=[SimpleNamespace(name="fct-old", id="id-old")], total_count=3
+        ),
+    }
+    seen_pages = []
+
+    def list_functions(**kw):
+        page = kw.get("page", 1)
+        seen_pages.append(page)
+        return pages[page]
+
+    api.list_functions = list_functions
+    _run_deploy(api, prune=True)
+    assert seen_pages == [1, 2, 3]
+    # both declared functions matched by ID (update, no create), fct-old pruned
+    assert not [c for m, c in api.calls if m == "create_function"]
+    deletes = [c for m, c in api.calls if m == "delete_function"]
+    assert deletes == [{"function_id": "id-old", "region": "fr-par"}]
+
+
 def test_deploy_fails_when_function_status_error_after_wait(monkeypatch):
     _cfg_from_text(monkeypatch, TEST_YML)
     api = _FakeApi()
