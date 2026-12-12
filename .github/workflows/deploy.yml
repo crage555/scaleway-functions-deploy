@@ -81,6 +81,18 @@ jobs:
           echo "NS_NAME=$NS_NAME" >> "$GITHUB_ENV"
           echo "NS_REGION=$NS_REGION" >> "$GITHUB_ENV"
           echo "Deploy target: namespace $NS_NAME in region $NS_REGION"
+          # Machine-readable audit summary on the run page
+          NS_RUNTIME=$(sed -n 's/^[[:space:]]*runtime:[[:space:]]*//p' serverless.yml | head -1 | tr -d '[:space:]')
+          FUNCTIONS=$(sed -n '/^functions:/,$p' serverless.yml | grep -E '^  [A-Za-z0-9_-]+:' | sed 's/:$//;s/^  //' | paste -sd, -)
+          {
+            echo "## Deploy preflight summary"
+            echo "- tooling: \`crage555/scaleway-functions-deploy@${{ job.workflow_sha }}\`"
+            echo "- caller repo: \`$GITHUB_REPOSITORY\`"
+            echo "- namespace: \`$NS_NAME\`"
+            echo "- region: \`$NS_REGION\`"
+            echo "- runtime: \`$NS_RUNTIME\`"
+            echo "- functions: ${FUNCTIONS:-<none declared>}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Official Scaleway Python SDK, pinned + sha256-hash-verified.
       # Runner-only — never in the function zip (scripts/** excluded via package.patterns).

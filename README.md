@@ -115,6 +115,39 @@ Push to `main` — the workflow installs the hash-verified SDK, runs the preflig
 checks, and deploys all functions. Updating the pipeline = bumping the pinned SHA
 after reviewing the diff.
 
+### Consumer checklist
+
+- [ ] Pin a **commit SHA or tag** in `uses:` (`@v1`, later `@v1.x`) — never `@main`
+- [ ] `serverless.yml` at your repo root (start from `serverless.yml.example`)
+- [ ] Parsed fields: `service`, `provider.name` / `provider.runtime` /
+  `provider.scwRegion`, `package.patterns` (double-quoted `"!…"` excludes), and per
+  function: `handler` (required), `privacy`, `httpOption`, `sandbox`,
+  `memoryLimit`, `minScale`, `maxScale`, `timeout`, `description`
+- [ ] Secrets set: `SCW_ACCESS_KEY`, `SCW_SECRET_KEY`, `SCW_DEFAULT_PROJECT_ID` (or
+  `SCW_PROJECT_ID`), optional `SCW_ORGANIZATION_ID`; region comes from `scwRegion:`
+- [ ] Key belongs to an IAM **application** with least-privilege scope on the
+  namespace — not a user key
+- [ ] Expect **stable endpoint URLs**: functions are matched by name and updated
+  by ID, never re-created
+
+### If you copy or adapt this workflow
+
+Do not reintroduce the two reusable-workflow pitfalls — see
+[Maintainer notes](#maintainer-notes-reusable-workflow-mechanics):
+`hashFiles()` is not allowed in a job-level `if`, and the tooling checkout must
+use `job.workflow_sha` (not `github.action_ref` / `github.workflow_ref`).
+
+## How to bump the SDK safely
+
+1. Dependabot opens a weekly PR for `scripts/requirements-deploy.txt`
+   (`.github/dependabot.yml`, `directory: /scripts`) with regenerated sha256
+   hashes — or bump manually.
+2. Review the upstream delta (`scaleway-sdk-python` releases) — the deploy job also
+   emits a warn-only release-drift warning when a newer tag exists.
+3. The `test` check (ruff + pytest) must pass.
+4. Merge, then tag the new release (`v1.1`, `v1.2`, … — `v1` is protected and
+   stays put) and let consumers bump their pin.
+
 ## How the deploy works
 
 1. **Preflight** — secrets present, `list_namespaces` shows your namespace in the

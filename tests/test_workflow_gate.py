@@ -34,6 +34,12 @@ def test_workflow_never_runs_on_pull_requests():
     assert "github.event_name != 'pull_request'" in WORKFLOW
 
 
+def test_preflight_writes_step_summary_with_tool_sha():
+    # machine-readable audit summary (namespace/region/runtime/functions/tool SHA)
+    assert "GITHUB_STEP_SUMMARY" in WORKFLOW
+    assert "job.workflow_sha" in WORKFLOW
+
+
 def test_workflow_has_no_push_trigger_in_tooling_repo():
     # this repo has no serverless.yml — a push trigger would only produce
     # failing runs with zero jobs (job-level `if` always skips here)

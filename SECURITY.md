@@ -25,7 +25,12 @@ Out of scope:
   [scaleway-sdk-python](https://github.com/scaleway/scaleway-sdk-python) —
   please report those upstream
 
-## Supported version
+## Supported versions
 
-Only the protected tag `v1` is supported. Consumers must always pin a commit
-SHA or tag in `uses:` — never `@main`.
+| Component | Supported |
+|---|---|
+| Workflow | the protected tag `v1` (and later `v1.x` tags) |
+| Scaleway SDK | the pin in `scripts/requirements-deploy.txt` at that tag (currently `scaleway==2.15.0`) |
+
+Consumers must always pin a commit SHA or tag in `uses:` — never `@main`.
+When reporting a vulnerability, please state which tag/SHA you run.
