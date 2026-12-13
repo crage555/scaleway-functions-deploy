@@ -23,24 +23,23 @@ All of the above is reproducible: the SDK core calls `requests` **without** a ti
 so `deploy.py` patches `requests.request` to inject one — that is what makes the
 deploy deterministic.
 
-## How this compares to other deploy options
+## How this differs from the common deploy approaches
 
-| Option | What it is | Where this repo is different |
+| Approach (category) | Typical trade-off | What this repo does instead |
 |---|---|---|
-| `serverless` framework + plugin / `scw` CLI | covered above | no npm tree, no CLI binary — see table above |
-| Terraform / OpenTofu provider for Scaleway | IaC with state file | no state to manage or drift; deploy is a pure function of `serverless.yml` + git SHA |
-| Community / vendor actions (e.g. `voorhoede/scaleway-functions-deploy-action`, AWS `aws-actions/aws-lambda-deploy`, GCP `google-github-actions/deploy-cloud-functions`, Azure `Azure/functions-action`) | wrap a CLI or SDK opaquely inside a marketplace action | the deploy tooling here is **visible, testable and hash-pinned**: `pip install --require-hashes` for the SDK tree, commit-SHA-pinned `actions/*`, full test suite + ruff + CodeQL as merge gates |
-| **This repo** | official Python SDK + `scripts/deploy.py`, consumed as a SHA/tag-pinned reusable workflow | unique combination, see below |
+| Framework + vendor plugin, or cloud CLI in CI | extra toolchain to install and keep patched; see the measured issues above | official Python SDK only, no CLI binary, no npm tree |
+| Infrastructure-as-code (e.g. Terraform/OpenTofu) | state file to manage, drift between state and reality | stateless: deploy is a pure function of `serverless.yml` + the pinned git tag |
+| Opaque marketplace actions | the deploy logic is hidden inside the action; dependencies usually not hash-pinned | the tooling is fully visible in this repo and **hash-pinned end to end**: `pip install --require-hashes` for the SDK tree, commit-SHA-pinned `actions/*` |
 
-**What makes this repo unique (not reinvented elsewhere):**
+**Strengths of this repo:**
 
-- **Deterministic HTTP:** the SDK's missing `requests` timeout is patched in — measured <1 s first API call vs. the scw CLI's 2.5–27 min hang; every call hard-bounded + 4× retry on network/5xx only
-- **Supply-chain pinning end to end:** sha256-pinned SDK tree (`--require-hashes --only-binary=:all:`), commit-SHA-pinned actions, protected release tags (`v1.x`) and `main` via rulesets — a tampered wheel or action is rejected at install time
+- **Deterministic HTTP:** the SDK's missing `requests` timeout is patched in — measured <1 s first API call; every call hard-bounded with 4× retry on network/5xx only
+- **Supply-chain pinning end to end:** sha256-pinned SDK tree (`--require-hashes --only-binary=:all:`), commit-SHA-pinned actions, protected release tags (`v1.x`) and `main` via rulesets — a tampered wheel or action fails the install
 - **Stable endpoints:** functions matched by name, updated by ID — no accidental re-creation, URLs never change
-- **Two-phase parallel deploy:** all builds triggered first, then waited on together with one deadline — 10 functions ≈ 4 min instead of N × build time
-- **Preflight that actually means it:** secrets present, REST key/project check, namespace visibility **and** an early SDK probe that validates `SCW_ACCESS_KEY` before anything is mutated
-- **Guard rails around the tooling itself:** unit + workflow-gate tests (54+), ruff lint/format, CodeQL, `SECURITY.md` with private vulnerability reporting, Dependabot PRs for SDK drift
-- **Known limitation (deliberate):** Scaleway has no OIDC/workload-identity for GitHub Actions (unlike AWS/GCP/Azure), so auth uses an IAM *application* key stored as a GitHub secret — least-privilege scoped
+- **Two-phase parallel deploy:** all builds triggered first, then waited on together under one deadline — 10 functions ≈ 4 min instead of N × build time
+- **Preflight that means it:** secrets present, key/project validated via REST, namespace visible **and** an early SDK probe that validates `SCW_ACCESS_KEY` before anything is mutated
+- **Guard rails around the tooling itself:** unit + workflow-gate tests, ruff lint/format, CodeQL, `SECURITY.md` with private vulnerability reporting, Dependabot PRs for SDK drift
+- **Auth note:** Scaleway offers no OIDC/workload-identity for CI (some other clouds do), so auth uses an IAM *application* key stored as a GitHub secret — least-privilege scoped
 
 ## What you get
 
