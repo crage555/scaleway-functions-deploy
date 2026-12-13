@@ -36,6 +36,7 @@ import time
 import urllib.parse
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # ROOT/YML default to this repo — in reusable-workflow mode (workflow_call from
 # another repo) DEPLOY_ROOT/DEPLOY_YML point at the CALLER checkout, so
@@ -573,10 +574,16 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
             page += 1
 
         # Phase 1: configure all functions + upload zip + trigger redeploy.
-        # Builds run in parallel per function at Scaleway — waiting sequentially
-        # per function would cost 10x ~2 min (14-min timeout hit after 5-6
-        # functions). Waiting happens together in phase 2.
-        for name, fn in cfg["functions"].items():
+        # Per-function work is independent -> bounded thread pool
+        # (DEPLOY_UPLOAD_CONCURRENCY, default 4; issue #34). Builds then run in
+        # parallel at Scaleway; waiting happens together in phase 2.
+        try:
+            concurrency = int(os.environ.get("DEPLOY_UPLOAD_CONCURRENCY") or "4")
+        except ValueError:
+            concurrency = 4
+        concurrency = max(1, min(concurrency, max(1, len(cfg["functions"]))))
+
+        def _deploy_one(name, fn):
             attrs = _attrs(fn, cfg)
             if name in by_name:
                 fid = by_name[name]
@@ -597,6 +604,21 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
             _upload_and_redeploy(
                 api, client, fid, zip_path, size, region, attrs["runtime"], put_zip
             )
+
+        errors = []
+        with ThreadPoolExecutor(max_workers=concurrency) as ex:
+            futures = {
+                ex.submit(_deploy_one, name, fn): name
+                for name, fn in cfg["functions"].items()
+            }
+            for fut in as_completed(futures):
+                try:
+                    fut.result()
+                except Exception as e:  # keep deploying the rest, then fail named
+                    errors.append((futures[fut], e))
+        if errors:
+            name, err = errors[0]
+            raise RuntimeError(f"deploy of function {name} failed: {err}") from err
         # Phase 2: wait for all functions (they build in parallel), one overall deadline
         _wait_all_ready(api, {name: by_name[name] for name in cfg["functions"]}, region)
 
