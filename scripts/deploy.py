@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -439,6 +440,13 @@ def _check_runtime(api, cfg, region):
 def _put_zip(upload_url, secret_key, zip_path, size):
     """Presigned PUT of the zip — mirrors scw-CLI DeployStepFunctionUpload:
     all uploadURL headers + X-Auth-Token, explicit Content-Length, HTTP 200 expected."""
+    # never send the secret key to a non-Scaleway host, even if the API
+    # response were tampered with — presigned uploads live on *.scw.cloud
+    host = urllib.parse.urlsplit(upload_url.url).hostname or ""
+    if host != "scw.cloud" and not host.endswith(".scw.cloud"):
+        raise RuntimeError(
+            f"refusing zip upload to unexpected host '{host}' (expected *.scw.cloud)"
+        )
     # stream the zip from disk (file object as data) instead of reading it
     # fully into memory — Content-Length is set explicitly below
     with open(zip_path, "rb") as f:
