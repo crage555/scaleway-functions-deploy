@@ -66,6 +66,12 @@ def test_preflight_probes_sdk_auth_with_access_key():
     assert 'DEPLOY_PREFLIGHT_DONE: "1"' in WORKFLOW
 
 
+def test_upload_concurrency_is_a_caller_input():
+    # issue #34: pool size for parallel phase-1 uploads, set by the caller
+    assert "upload_concurrency:" in WORKFLOW
+    assert "DEPLOY_UPLOAD_CONCURRENCY: ${{ inputs.upload_concurrency }}" in WORKFLOW
+
+
 def test_deploy_job_serialized_per_caller_repo():
     # concurrent deploys in one caller repo must not interleave
     assert "concurrency:" in WORKFLOW

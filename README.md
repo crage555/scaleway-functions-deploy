@@ -49,10 +49,12 @@ deploy deterministic.
 - **Runtime pre-flight:** `list_function_runtimes` verifies `python314` exists in
   the region *before* anything is deployed (same as the official CLI's
   `validateRuntime`) — clear error instead of a mid-deploy failure.
-- **Two-phase deploy:** create/update with all attributes → presigned zip upload →
+- **Two-phase deploy (parallel uploads):** create/update with all attributes → presigned zip upload →
   `redeploy=true` for **all** functions (Scaleway builds them in parallel) →
   round-robin `get_function` polling until all are ready (single 480 s deadline;
-  stuck functions are named with their status in the error).
+  stuck functions are named with their status in the error). The per-function
+  uploads in phase 1 run in a bounded thread pool — workflow input
+  `upload_concurrency` (default 4); synthetic benchmark: `python3 tests/bench_upload_pool.py`.
 - Functions are matched **by name** and updated **by ID** → **endpoint URLs stay
   stable** (no accidental re-creation).
 - **Hash-pinned SDK**: `scripts/requirements-deploy.txt` contains the full transitive
