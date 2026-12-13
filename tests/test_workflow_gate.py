@@ -64,6 +64,13 @@ def test_preflight_probes_sdk_auth_with_access_key():
     assert "IAM application" in PREFLIGHT
 
 
+def test_deploy_job_serialized_per_caller_repo():
+    # concurrent deploys in one caller repo must not interleave
+    assert "concurrency:" in WORKFLOW
+    assert "group: deploy-${{ github.repository }}" in WORKFLOW
+    assert "cancel-in-progress: true" in WORKFLOW
+
+
 def test_workflow_has_no_push_trigger_in_tooling_repo():
     # this repo has no serverless.yml — a push trigger would only produce
     # failing runs with zero jobs (job-level `if` always skips here)

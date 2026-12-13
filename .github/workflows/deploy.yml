@@ -51,6 +51,11 @@ permissions:
 
 jobs:
   deploy:
+    # one deploy at a time per caller repo — parallel runs would interleave
+    # update/upload/redeploy and could prune each other's functions
+    concurrency:
+      group: deploy-${{ github.repository }}
+      cancel-in-progress: true
     # skip on PRs. NOTE: the hashFiles function is NOT allowed in a job-level
     # `if` (the workflow would fail to compile -> 0-job runs in every
     # consumer), so the no-serverless.yml guard lives in the first step.
