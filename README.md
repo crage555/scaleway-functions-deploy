@@ -54,7 +54,12 @@ deploy deterministic.
   round-robin `get_function` polling until all are ready (single 480 s deadline;
   stuck functions are named with their status in the error). The per-function
   uploads in phase 1 run in a bounded thread pool — workflow input
-  `upload_concurrency` (default 4); synthetic benchmark: `python3 tests/bench_upload_pool.py`.
+  `upload_concurrency` (default 4, capped at the function count).
+  Measured: with 10 functions the pool cuts phase-1 wall time ~3.3× vs. serial
+  in the synthetic benchmark (pool 4: 1.2 s vs. pool 1: 4.0 s for 10 × 0.4 s
+  simulated uploads — `python3 tests/bench_upload_pool.py`), and the parallel
+  path was validated in a real consumer deploy on `v1.4.4`. Real-world gains
+  plateau at the runner's shared egress bandwidth, so the default stays at 4.
 - Functions are matched **by name** and updated **by ID** → **endpoint URLs stay
   stable** (no accidental re-creation).
 - **Hash-pinned SDK**: `scripts/requirements-deploy.txt` contains the full transitive
