@@ -10,8 +10,11 @@ import os
 import sys
 import types
 import urllib.error
+import urllib.request
 import zipfile
 from types import SimpleNamespace
+
+import pytest
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(_ROOT, "scripts"))
@@ -95,6 +98,40 @@ def test_build_zip_excludes_patterns(tmp_path):
     assert not any(x.startswith(".github/") for x in names)
     assert "README.md" not in names
     assert not any(x.endswith(".pyc") for x in names)
+
+
+def test_put_zip_rejects_non_scaleway_host(tmp_path):
+    z = tmp_path / "b.zip"
+    z.write_bytes(b"PK")
+    up = SimpleNamespace(url="https://evil.example.com/presigned", headers={})
+    with pytest.raises(RuntimeError, match="unexpected host"):
+        deploy._put_zip(up, "sk-test", str(z), z.stat().st_size)
+
+
+def test_put_zip_accepts_scw_cloud_host(monkeypatch, tmp_path):
+    z = tmp_path / "b.zip"
+    z.write_bytes(b"PK\x03\x04")
+    sent = {}
+
+    class _Resp:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        sent["url"] = req.full_url
+        sent["token"] = req.get_header("X-auth-token")
+        return _Resp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    up = SimpleNamespace(url="https://bucket-xyz.scw.cloud/presigned?sig=1", headers={})
+    deploy._put_zip(up, "sk-test", str(z), z.stat().st_size)
+    assert sent["url"] == "https://bucket-xyz.scw.cloud/presigned?sig=1"
+    assert sent["token"] == "sk-test"
 
 
 def test_excluded_helper():
