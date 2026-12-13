@@ -775,6 +775,6 @@ def test_parse_bundles_rejects_path_traversal_subdir():
             pass
         else:
             raise AssertionError(f"sollte ablehnen: {bad}")
-    # erlaubte subdirs bleiben gültig
+    # allowed subdirs stay valid
     assert deploy.parse_bundles(f"o/r@{SHA}:scw_mcp")[0]["subdir"] == "scw_mcp"
     assert deploy.parse_bundles(f"o/r@{SHA}:a/b")[0]["subdir"] == "a/b"
