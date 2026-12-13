@@ -62,6 +62,8 @@ def test_preflight_probes_sdk_auth_with_access_key():
     # runtime probe is folded into the SDK preflight script
     assert "list_function_runtimes" in PREFLIGHT
     assert "IAM application" in PREFLIGHT
+    # deploy step must tell deploy.py the preflight already ran (no duplicate check)
+    assert 'DEPLOY_PREFLIGHT_DONE: "1"' in WORKFLOW
 
 
 def test_deploy_job_serialized_per_caller_repo():
