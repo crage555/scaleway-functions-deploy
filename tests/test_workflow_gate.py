@@ -91,6 +91,9 @@ def test_workflow_skips_repos_without_serverless_yml():
 def test_sdk_installed_hash_verified_only_binary():
     assert "pip install --require-hashes --only-binary=:all:" in WORKFLOW
     assert "scripts/requirements-deploy.txt" in WORKFLOW
+    # drift warning must compare against the pin from the requirements file,
+    # not a hardcoded version (evergreen)
+    assert "grep -m1" in WORKFLOW and "$PINNED" in WORKFLOW
 
 
 def test_requirements_pin_versions_and_hashes():
