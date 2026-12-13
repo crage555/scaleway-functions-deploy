@@ -534,7 +534,11 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
     if put_zip is None:
         put_zip = _put_zip
 
-    _check_runtime(api, cfg, region)
+    # The workflow's SDK preflight (scripts/preflight_sdk.py) already verified the
+    # runtime — skip the duplicate check when it ran (DEPLOY_PREFLIGHT_DONE=1).
+    # The namespace listing below is NOT skipped: it is needed for the namespace ID.
+    if not os.environ.get("DEPLOY_PREFLIGHT_DONE"):
+        _check_runtime(api, cfg, region)
     _log("first API call: list_namespaces ...")
     ns_resp = call_api(api.list_namespaces, region=region, name=ns_name)
     # do not trust the server-side name filter — match client-side, otherwise a

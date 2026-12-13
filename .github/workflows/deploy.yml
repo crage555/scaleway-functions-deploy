@@ -183,6 +183,9 @@ jobs:
           SCW_DEFAULT_REGION: ${{ env.NS_REGION }}
           DEPLOY_ROOT: ${{ github.workspace }}
           DEPLOY_BUNDLES: ${{ inputs.bundle }}
+          # SDK preflight step above already verified runtime + auth — skip the
+          # duplicate runtime check inside deploy.py
+          DEPLOY_PREFLIGHT_DONE: "1"
         run: |
           # -u = unbuffered (log survives a kill); hard timeout 14 min per attempt,
           # 2 attempts — the scw-CLI first-call hang (2.5-27 min) does not occur
