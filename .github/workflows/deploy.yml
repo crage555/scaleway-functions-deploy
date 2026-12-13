@@ -2,10 +2,10 @@
 # serverless-CLI / scw-CLI, using the official Python SDK (hash-pinned via
 # scripts/requirements-deploy.txt). See README.md.
 #
-# Usage (in the CALLER repo — always pin a commit SHA, never @main):
+# Usage (in the CALLER repo — always pin a release tag or commit SHA, never @main):
 #        jobs:
 #          deploy:
-#            uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@<commit-sha>
+#            uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.4.2
 #            secrets: inherit
 # The workflow checks out this tooling repo at that pinned ref (job.workflow_sha)
 # and runs its scripts against YOUR checkout — your serverless.yml drives the
@@ -117,11 +117,14 @@ jobs:
           pip install --require-hashes --only-binary=:all: -r ".deploy-tooling/scripts/requirements-deploy.txt"
           python3 -c "import scaleway; from scaleway.function.v1beta1 import FunctionV1Beta1API; print('scaleway SDK', scaleway.__version__)"
           # Release drift: warn only — bump deliberately and regenerate hashes.
-          # Authenticated call (higher rate limit than shared CI egress IPs);
-          # skip the warning if the lookup failed (empty LATEST).
+          # The pinned version is read from the requirements file (single source
+          # of truth — no hardcoded version here). Authenticated call (higher
+          # rate limit than shared CI egress IPs); skip the warning if the
+          # lookup failed (empty LATEST).
+          PINNED=$(grep -m1 '^scaleway==' ".deploy-tooling/scripts/requirements-deploy.txt" | cut -d'=' -f3)
           LATEST=$(curl -sL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/scaleway/scaleway-sdk-python/tags?per_page=1" | grep -o '"name": *"[^"]*"' | head -1 | cut -d'"' -f4)
-          if [ -n "$LATEST" ] && [ "$LATEST" != "2.15.0" ]; then
-            echo "::warning::scaleway-sdk-python ${LATEST} is newer than pinned 2.15.0 — bump deliberately (check delta + regenerate requirements hashes)"
+          if [ -n "$LATEST" ] && [ "$LATEST" != "$PINNED" ]; then
+            echo "::warning::scaleway-sdk-python ${LATEST} is newer than pinned ${PINNED} — bump deliberately (check delta + regenerate requirements hashes)"
           fi
 
       # Preflight: secrets present + key valid + namespace visible

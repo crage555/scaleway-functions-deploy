@@ -9,7 +9,7 @@ official CLI flow (`scw function deploy`, scaleway-cli custom_deploy.go):
   -> update_function(redeploy=true) -> phase 2: get_function polling until ready.
 
 Why SDK instead of the scw CLI binary: the CLI's first API call hung in CI for a
-variable 2.5-27 min in CI. The SDK core calls requests
+variable 2.5-27 min. The SDK core calls requests
 WITHOUT a timeout (scaleway_core/api.py) — we patch requests.request with a fixed
 (connect, read) timeout and add our own retry with backoff (call_api). Every HTTP
 call is therefore deterministically bounded.
@@ -46,22 +46,22 @@ ROOT = os.environ.get("DEPLOY_ROOT") or os.path.dirname(
 YML = os.environ.get("DEPLOY_YML") or os.path.join(ROOT, "serverless.yml")
 
 # Bundles (v1.4): DEPLOY_BUNDLES = "owner/repo@<40-char-sha>[:subdir];..." —
-# SHA-Pin only. Werden VOR jedem Scaleway-API-Call validiert + via git gefetcht
-# und von build_zip ins Zip-Root gemergt (fail-fast bei Kollision).
+# SHA-pin only. Validated and fetched via git BEFORE any Scaleway API call and
+# merged into the zip root by build_zip (fail-fast on collision).
 BUNDLE_SPEC = os.environ.get("DEPLOY_BUNDLES", "")
 BUNDLE_WORK = os.environ.get("DEPLOY_BUNDLE_WORK_DIR") or os.path.join(
     ROOT, ".bundle-work"
 )
-# landen NIEMALS im Zip (Tooling-/Bundle-Arbeitsverzeichnisse = Leak-Vektor)
+# never land in the zip (tooling/bundle work dirs = leak vector)
 ALWAYS_EXCLUDED = [".deploy-tooling/**", ".bundle-work/**"]
 BUNDLE_RE = re.compile(
     r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)@([0-9a-fA-F]{40})(?::([A-Za-z0-9_./-]+))?$"
 )
 
 
-# subdir darf keine Pfad-Travellersegmente enthalten ('..', führendes '/') —
-# sonst liesse sich das Bundle-src auesserhalb des Checkouts zeigen und
-# build_zip wuerde fremde Runner-Dateien ins Function-Zip packen.
+# subdir must not contain path-traversal segments ('..', leading '/') —
+# otherwise the bundle src could point outside the checkout and build_zip
+# would pack foreign runner files into the function zip.
 def _safe_subdir(subdir):
     if subdir is None:
         return None
@@ -156,8 +156,8 @@ def _excluded(rel, patterns):
 
 
 def parse_bundles(spec):
-    """DEPLOY_BUNDLES parsen + validieren: owner/repo@<40-char-sha>[:subdir],
-    ';'-getrennt. SHA-Pin only — Tags/Branches werden abgelehnt."""
+    """Parse + validate DEPLOY_BUNDLES: owner/repo@<40-char-sha>[:subdir],
+    ';'-separated. SHA-pin only — tags/branches are rejected."""
     bundles = []
     for part in (spec or "").split(";"):
         part = part.strip()
@@ -166,14 +166,14 @@ def parse_bundles(spec):
         m = BUNDLE_RE.match(part)
         if not m:
             raise RuntimeError(
-                f"invalid bundle '{part}' — erwartet "
-                "owner/repo@<40-stelliger-commit-sha>[:subdir] (';' als Trenner, SHA-Pin Pflicht)"
+                f"invalid bundle '{part}' — expected "
+                "owner/repo@<40-char-commit-sha>[:subdir] (';' as separator, SHA-pin required)"
             )
         owner, repo, sha, subdir = m.groups()
         subdir = _safe_subdir(subdir)
         if m.group(4) is not None and subdir is None:
             raise RuntimeError(
-                f"invalid bundle subdir in '{part}' — keine '..'/absoluten Pfade erlaubt"
+                f"invalid bundle subdir in '{part}' — no '..' or absolute paths allowed"
             )
         bundles.append(
             {
@@ -188,8 +188,8 @@ def parse_bundles(spec):
 
 
 def _git_env():
-    """Env fuer git — GITHUB_TOKEN (private repos) via GIT_CONFIG_* env vars,
-    damit das Token weder in argv noch in Logs landet."""
+    """Env for git — GITHUB_TOKEN (private repos) via GIT_CONFIG_* env vars,
+    so the token lands neither in argv nor in logs."""
     env = dict(os.environ)
     token = os.environ.get("GITHUB_TOKEN", "")
     if token:
@@ -210,14 +210,14 @@ def _run_git(args, cwd, env):
         token = os.environ.get("GITHUB_TOKEN", "")
         err = proc.stderr
         if token:
-            err = err.replace(token, "***")  # Token nie im Log
+            err = err.replace(token, "***")  # never log the token
         raise RuntimeError(
-            f"git {' '.join(args)} fehlgeschlagen (rc={proc.returncode}): {err.strip()[:500]}"
+            f"git {' '.join(args)} failed (rc={proc.returncode}): {err.strip()[:500]}"
         )
 
 
 def fetch_bundles(bundles, work_dir=BUNDLE_WORK):
-    """Bundles via git (depth 1, exakter SHA) nach work_dir fetchen."""
+    """Fetch bundles via git (depth 1, exact SHA) into work_dir."""
     os.makedirs(work_dir, exist_ok=True)
     env = _git_env()
     for i, b in enumerate(bundles):
@@ -231,16 +231,16 @@ def fetch_bundles(bundles, work_dir=BUNDLE_WORK):
         _run_git(["fetch", "-q", "--depth", "1", "origin", b["sha"]], dest, env)
         _run_git(["checkout", "-q", "--detach", "FETCH_HEAD"], dest, env)
         src = os.path.join(dest, b["subdir"]) if b["subdir"] else dest
-        # Containment: src muss innerhalb des Bundle-Checkouts liegen
+        # Containment: src must stay inside the bundle checkout
         if os.path.realpath(src) != os.path.realpath(dest) and not os.path.realpath(
             src
         ).startswith(os.path.realpath(dest) + os.sep):
             raise RuntimeError(
-                f"bundle {b['owner']}/{b['repo']}@{b['sha']}: subdir '{b['subdir']}' verlässt den Checkout"
+                f"bundle {b['owner']}/{b['repo']}@{b['sha']}: subdir '{b['subdir']}' escapes the checkout"
             )
         if not os.path.isdir(src):
             raise RuntimeError(
-                f"bundle {b['owner']}/{b['repo']}@{b['sha']}: subdir '{b['subdir']}' nicht gefunden"
+                f"bundle {b['owner']}/{b['repo']}@{b['sha']}: subdir '{b['subdir']}' not found"
             )
         b["src"] = src
         sub = f":{b['subdir']}" if b["subdir"] else ""
@@ -249,12 +249,12 @@ def fetch_bundles(bundles, work_dir=BUNDLE_WORK):
 
 
 def _bundle_summary(bundles):
-    """Pro Bundle eine Zeile in die Step-Summary (auditierbar auf der Run-Seite)."""
+    """One line per bundle in the step summary (auditable on the run page)."""
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not path:
         return
     with open(path, "a", encoding="utf-8") as f:
-        f.write("## Bundles (SHA-gepinnt)\n")
+        f.write("## Bundles (SHA-pinned)\n")
         for b in bundles:
             sub = f" (subdir `{b['subdir']}`)" if b["subdir"] else ""
             f.write(f"- `{b['owner']}/{b['repo']}@{b['sha']}`{sub}\n")
@@ -262,9 +262,9 @@ def _bundle_summary(bundles):
 
 def build_zip(cfg, dest, bundles=None):
     """Zip like package.patterns (negations only — everything else is included);
-    Bundle-Verzeichnisse werden ins Zip-Root gemergt, Kollision -> fail-fast.
-    package.patterns + ALWAYS_EXCLUDED gelten auch fuer Bundle-Dateien (ein
-    Bundle-tests/** oder .github/** landet nicht ungefiltert im Zip)."""
+    bundle directories are merged into the zip root, collision -> fail-fast.
+    package.patterns + ALWAYS_EXCLUDED also apply to bundle files (a bundle's
+    tests/** or .github/** does not land unfiltered in the zip)."""
     bundles = bundles or []
     patterns = list(cfg["excludes"]) + ALWAYS_EXCLUDED
     seen = {}
@@ -310,7 +310,7 @@ def build_zip(cfg, dest, bundles=None):
                     continue
                 if rel in seen:
                     raise RuntimeError(
-                        f"bundle collision: '{rel}' existiert bereits im Repo ({seen[rel]})"
+                        f"bundle collision: '{rel}' already exists in the repo ({seen[rel]})"
                     )
                 seen[rel] = "repo"
                 z.write(full, rel)
@@ -389,7 +389,8 @@ def _patch_requests_timeout():
 
 
 def make_api():
-    """Official SDK (PyPI scaleway==2.15.0, installed via pip in the deploy job).
+    """Official SDK (PyPI scaleway, version pinned in scripts/requirements-deploy.txt,
+    installed via pip in the deploy job).
 
     Returns (client, FunctionV1Beta1API). Lazy import — tests don't need the SDK.
     """
@@ -522,8 +523,8 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
     with open(YML, encoding="utf-8") as f:
         cfg = parse_serverless_yml(f.read())
     region, ns_name = cfg["region"], cfg["service"]
-    # Bundles VOR jedem Scaleway-API-Call validieren + fetchen (fail-fast bei
-    # kaputtem Spec, bevor irgendwas am Namespace passiert)
+    # validate + fetch bundles BEFORE any Scaleway API call (fail fast on a broken
+    # spec before anything happens to the namespace)
     bundles = parse_bundles(BUNDLE_SPEC)
     if bundles:
         bundles = fetch_bundles(bundles, BUNDLE_WORK)
