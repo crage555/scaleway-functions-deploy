@@ -45,6 +45,10 @@ on:
         description: "Code bundles merged into the zip root: 'owner/repo@<40-char-sha>[:subdir]', ';'-separated (SHA-pin only, fetched via git before any Scaleway API call)"
         required: false
         type: string
+      upload_concurrency:
+        description: "Parallel zip uploads per function in phase 1 (default 4, e.g. '8'). See issue #34 benchmark."
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -191,6 +195,7 @@ jobs:
           SCW_DEFAULT_REGION: ${{ env.NS_REGION }}
           DEPLOY_ROOT: ${{ github.workspace }}
           DEPLOY_BUNDLES: ${{ inputs.bundle }}
+          DEPLOY_UPLOAD_CONCURRENCY: ${{ inputs.upload_concurrency }}
           # SDK preflight step above already verified runtime + auth — skip the
           # duplicate runtime check inside deploy.py
           DEPLOY_PREFLIGHT_DONE: "1"

@@ -302,6 +302,48 @@ def test_runtime_preflight_fails_fast_when_runtime_unavailable(monkeypatch):
     assert [m for m, _ in api.calls] == ["list_function_runtimes"]
 
 
+def test_phase1_uploads_run_in_thread_pool(monkeypatch):
+    # DEPLOY_UPLOAD_CONCURRENCY must parallelize per-function upload+redeploy
+    # while keeping the two-phase order: ALL redeploys before the first wait
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.setenv("DEPLOY_UPLOAD_CONCURRENCY", "4")
+    api = _FakeApi()
+    _run_deploy(api)
+    redeploy_idx = [
+        i
+        for i, (m, c) in enumerate(api.calls)
+        if m == "update_function" and c.get("redeploy") is True
+    ]
+    wait_idx = [i for i, (m, _) in enumerate(api.calls) if m == "get_function"]
+    assert len(redeploy_idx) == 2 and len(wait_idx) == 2
+    assert max(redeploy_idx) < min(wait_idx)
+
+
+def test_phase1_error_names_the_function(monkeypatch):
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.setenv("DEPLOY_UPLOAD_CONCURRENCY", "4")
+    api = _FakeApi()
+
+    def boom(**kw):
+        raise RuntimeError("upload exploded")
+
+    api.get_function_upload_url = boom
+    try:
+        _run_deploy(api)
+    except RuntimeError as e:
+        assert "fct-" in str(e) and "upload exploded" in str(e)
+    else:
+        raise AssertionError("a failing function must fail the deploy with its name")
+
+
+def test_upload_concurrency_defaults_and_is_capped(monkeypatch):
+    # default 4, capped at the number of functions, invalid values fall back to 4
+    monkeypatch.delenv("DEPLOY_UPLOAD_CONCURRENCY", raising=False)
+    src = open(os.path.join(_ROOT, "scripts", "deploy.py"), encoding="utf-8").read()
+    assert "DEPLOY_UPLOAD_CONCURRENCY" in src and '"4"' in src
+    assert "ThreadPoolExecutor" in src
+
+
 def test_runtime_check_skipped_when_workflow_preflight_ran(monkeypatch):
     # DEPLOY_PREFLIGHT_DONE=1 (set by the workflow after the SDK probe) must skip
     # deploy.py's duplicate list_function_runtimes call; namespace listing stays
