@@ -114,6 +114,14 @@ jobs:
 
       # Official Scaleway Python SDK, pinned + sha256-hash-verified.
       # Runner-only — never in the function zip (scripts/** excluded via package.patterns).
+      # pip cache keyed on the requirements file hash — the --require-hashes check
+      # still verifies every wheel on install, so the cache cannot weaken pinning.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/pip
+          key: pip-sdk-${{ hashFiles('.deploy-tooling/scripts/requirements-deploy.txt') }}
+          restore-keys: pip-sdk-
+
       - name: Install Scaleway Python SDK (pinned + hash-verified)
         env:
           GITHUB_TOKEN: ${{ github.token }}

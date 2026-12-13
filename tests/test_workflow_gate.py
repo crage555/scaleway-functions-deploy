@@ -85,8 +85,11 @@ def test_workflow_has_no_push_trigger_in_tooling_repo():
 def test_workflow_skips_repos_without_serverless_yml():
     # the tooling repo itself must never deploy itself; the guard must be a
     # STEP check, because hashFiles() is not allowed in a job-level `if`
-    # (the workflow would fail to compile -> 0-job runs in every consumer)
-    assert "hashFiles(" not in WORKFLOW
+    # (the workflow would fail to compile -> 0-job runs in every consumer).
+    # hashFiles IS allowed inside step `with:` blocks (e.g. the pip cache key).
+    pre_steps = WORKFLOW.split("steps:", 1)[0]
+    assert "hashFiles(" not in pre_steps
+    assert "if [ ! -f serverless.yml ]" in WORKFLOW
     assert "[ ! -f serverless.yml ]" in WORKFLOW
 
 
@@ -96,6 +99,9 @@ def test_sdk_installed_hash_verified_only_binary():
     # drift warning must compare against the pin from the requirements file,
     # not a hardcoded version (evergreen)
     assert "grep -m1" in WORKFLOW and "$PINNED" in WORKFLOW
+    # SDK install is pip-cached, keyed on the requirements hash (hash check still applies)
+    assert "actions/cache@" in WORKFLOW
+    assert "hashFiles('.deploy-tooling/scripts/requirements-deploy.txt')" in WORKFLOW
 
 
 def test_requirements_pin_versions_and_hashes():
