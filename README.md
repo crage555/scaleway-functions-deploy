@@ -28,7 +28,7 @@ deploy deterministic.
 | Approach (category) | Typical trade-off | What this repo does instead |
 |---|---|---|
 | Framework + vendor plugin, or cloud CLI in CI | extra toolchain to install and keep patched; see the measured issues above | official Python SDK only, no CLI binary, no npm tree |
-| Infrastructure-as-code (e.g. Terraform/OpenTofu) | state file to manage, drift between state and reality | stateless: deploy is a pure function of `serverless.yml` + the pinned git tag |
+| Infrastructure-as-code tools | state file to manage, possible drift between state and reality | stateless: deploy is a pure function of `serverless.yml` + the pinned git tag |
 | Opaque marketplace actions | the deploy logic is hidden inside the action; dependencies usually not hash-pinned | the tooling is fully visible in this repo and **hash-pinned end to end**: `pip install --require-hashes` for the SDK tree, commit-SHA-pinned `actions/*` |
 
 **Strengths of this repo:**
