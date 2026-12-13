@@ -302,6 +302,18 @@ def test_runtime_preflight_fails_fast_when_runtime_unavailable(monkeypatch):
     assert [m for m, _ in api.calls] == ["list_function_runtimes"]
 
 
+def test_runtime_check_skipped_when_workflow_preflight_ran(monkeypatch):
+    # DEPLOY_PREFLIGHT_DONE=1 (set by the workflow after the SDK probe) must skip
+    # deploy.py's duplicate list_function_runtimes call; namespace listing stays
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.setenv("DEPLOY_PREFLIGHT_DONE", "1")
+    api = _FakeApi()
+    _run_deploy(api)
+    methods = [m for m, _ in api.calls]
+    assert "list_function_runtimes" not in methods
+    assert "list_namespaces" in methods  # still needed for the namespace ID
+
+
 def test_deploy_fails_when_namespace_missing(monkeypatch):
     _cfg_from_text(monkeypatch, TEST_YML)
     api = _FakeApi()
@@ -775,6 +787,6 @@ def test_parse_bundles_rejects_path_traversal_subdir():
             pass
         else:
             raise AssertionError(f"sollte ablehnen: {bad}")
-    # erlaubte subdirs bleiben gültig
+    # allowed subdirs stay valid
     assert deploy.parse_bundles(f"o/r@{SHA}:scw_mcp")[0]["subdir"] == "scw_mcp"
     assert deploy.parse_bundles(f"o/r@{SHA}:a/b")[0]["subdir"] == "a/b"
