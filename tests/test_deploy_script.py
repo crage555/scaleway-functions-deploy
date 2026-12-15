@@ -148,10 +148,11 @@ def test_excluded_helper():
 
 
 class _FakeApi:
-    def __init__(self, existing=(), extra=()):
+    def __init__(self, existing=(), extra=(), env=None):
         self.calls = []
         self.existing = {f.name: f.id for f in existing}
         self.extra = list(extra)
+        self.env = env or {}  # function-level environment_variables from get_function
 
     def _rec(self, method, **kwargs):
         self.calls.append((method, kwargs))
@@ -172,13 +173,26 @@ class _FakeApi:
 
     def list_functions(self, **kwargs):
         self._rec("list_functions", **kwargs)
-        fns = [SimpleNamespace(name=n, id=i) for n, i in self.existing.items()]
-        fns += [SimpleNamespace(name=n, id=f"id-{n}") for n in self.extra]
+        fns = [
+            SimpleNamespace(
+                name=n, id=i, domain_name=f"{n}.functions.fnc.fr-par.scw.cloud"
+            )
+            for n, i in self.existing.items()
+        ]
+        fns += [
+            SimpleNamespace(
+                name=n, id=f"id-{n}", domain_name=f"{n}.functions.fnc.fr-par.scw.cloud"
+            )
+            for n in self.extra
+        ]
         return SimpleNamespace(functions=fns)
 
     def create_function(self, **kwargs):
         self._rec("create_function", **kwargs)
-        return SimpleNamespace(id=f"id-{kwargs['name']}")
+        return SimpleNamespace(
+            id=f"id-{kwargs['name']}",
+            domain_name=f"{kwargs['name']}.functions.fnc.fr-par.scw.cloud",
+        )
 
     def update_function(self, **kwargs):
         self._rec("update_function", **kwargs)
@@ -193,7 +207,11 @@ class _FakeApi:
 
     def get_function(self, **kwargs):
         self._rec("get_function", **kwargs)
-        return SimpleNamespace(id=kwargs["function_id"], status="ready")
+        return SimpleNamespace(
+            id=kwargs["function_id"],
+            status="ready",
+            environment_variables=dict(self.env),
+        )
 
     def delete_function(self, **kwargs):
         self._rec("delete_function", **kwargs)
@@ -221,6 +239,8 @@ def _run_deploy(api, prune=False):
 
 def test_deploy_flow_update_create_upload_redeploy_wait(monkeypatch):
     _cfg_from_text(monkeypatch, TEST_YML)
+    # flow test: keep the public-base-url feature off so call counts stay stable
+    monkeypatch.setenv("DEPLOY_SET_PUBLIC_BASE_URL", "0")
     existing = [SimpleNamespace(name="fct-a", id="fid-existing")]
     api = _FakeApi(existing=existing)
     puts = _run_deploy(api)
@@ -342,6 +362,53 @@ def test_upload_concurrency_defaults_and_is_capped(monkeypatch):
     src = open(os.path.join(_ROOT, "scripts", "deploy.py"), encoding="utf-8").read()
     assert "DEPLOY_UPLOAD_CONCURRENCY" in src and '"4"' in src
     assert "ThreadPoolExecutor" in src
+
+
+def test_public_base_url_set_on_update_and_create(monkeypatch):
+    # issue #41: MCP_PUBLIC_BASE_URL from the function domain, on update AND create
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.delenv("DEPLOY_SET_PUBLIC_BASE_URL", raising=False)  # default: on
+    existing = [SimpleNamespace(name="fct-a", id="fid-existing")]
+    api = _FakeApi(existing=existing)
+    _run_deploy(api)
+    updates = [c for m, c in api.calls if m == "update_function"]
+    envs = [u["environment_variables"] for u in updates if "environment_variables" in u]
+    urls = sorted(e["MCP_PUBLIC_BASE_URL"] for e in envs)
+    assert urls == [
+        "https://fct-a.functions.fnc.fr-par.scw.cloud",
+        "https://fct-b.functions.fnc.fr-par.scw.cloud",
+    ]
+
+
+def test_public_base_url_merge_keeps_existing_value(monkeypatch):
+    # an existing function-level value must never be overwritten
+    _cfg_from_text(monkeypatch, TEST_YML)
+    existing = [SimpleNamespace(name="fct-a", id="fid-existing")]
+    api = _FakeApi(
+        existing=existing, env={"MCP_PUBLIC_BASE_URL": "https://custom.example"}
+    )
+    _run_deploy(api)
+    updates = [
+        c
+        for m, c in api.calls
+        if m == "update_function" and c.get("function_id") == "fid-existing"
+    ]
+    env_update = next(u for u in updates if "environment_variables" in u)
+    assert (
+        env_update["environment_variables"]["MCP_PUBLIC_BASE_URL"]
+        == "https://custom.example"
+    )
+
+
+def test_public_base_url_disabled_via_env(monkeypatch):
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.setenv("DEPLOY_SET_PUBLIC_BASE_URL", "0")
+    api = _FakeApi(existing=[SimpleNamespace(name="fct-a", id="fid-existing")])
+    _run_deploy(api)
+    updates = [c for m, c in api.calls if m == "update_function"]
+    creates = [c for m, c in api.calls if m == "create_function"]
+    assert all("environment_variables" not in u for u in updates)
+    assert all("environment_variables" not in c for c in creates)
 
 
 def test_runtime_check_skipped_when_workflow_preflight_ran(monkeypatch):

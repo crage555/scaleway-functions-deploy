@@ -60,6 +60,13 @@ deploy deterministic.
   simulated uploads — `python3 tests/bench_upload_pool.py`), and the parallel
   path was validated in a real consumer deploy on `v1.4.4`. Real-world gains
   plateau at the runner's shared egress bandwidth, so the default stays at 4.
+- **Automatic `MCP_PUBLIC_BASE_URL` (RFC 9728):** each function's public domain
+  (`<fn>.functions.fnc.<region>.scw.cloud`, read from the API) is set as the
+  function-level env var `MCP_PUBLIC_BASE_URL` on create/update, so
+  `/.well-known/oauth-protected-resource` works without manual Console entries.
+  An existing function-level value is **never overwritten**; namespace env/secrets
+  stay untouched. Opt out with workflow input `set_public_base_url: "0"`
+  (env `DEPLOY_SET_PUBLIC_BASE_URL=0`).
 - Functions are matched **by name** and updated **by ID** → **endpoint URLs stay
   stable** (no accidental re-creation).
 - **Hash-pinned SDK**: `scripts/requirements-deploy.txt` contains the full transitive
