@@ -23,6 +23,11 @@
 #   Bundles are validated and fetched via git BEFORE any Scaleway API call;
 #   GITHUB_TOKEN is used for private repos and never logged. `.deploy-tooling/`
 #   and `.bundle-work/` are always excluded from the zip.
+# Optional input `upload_concurrency`: parallel zip uploads in phase 1
+#   (default "4"; benchmark: tests/bench_upload_pool.py).
+# Optional input `set_public_base_url`: "1" (default) sets MCP_PUBLIC_BASE_URL
+#   per function from its public domain; "0" disables. Existing function-level
+#   values are never overwritten.
 name: Deploy to Scaleway
 
 # No push trigger on purpose: this tooling repo has no serverless.yml, so a
