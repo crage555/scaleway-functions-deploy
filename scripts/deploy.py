@@ -558,6 +558,7 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
         size = os.path.getsize(zip_path)
 
         by_name = {}
+        domain_by_name = {}  # issue #41: public domain per function (not a secret)
         page = 1
         while True:
             fns_resp = call_api(
@@ -568,6 +569,9 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                 page=page,
             )
             by_name.update({f.name: f.id for f in fns_resp.functions})
+            domain_by_name.update(
+                {f.name: getattr(f, "domain_name", None) for f in fns_resp.functions}
+            )
             total = getattr(fns_resp, "total_count", None) or len(by_name)
             if not fns_resp.functions or len(by_name) >= total:
                 break
@@ -583,10 +587,29 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
             concurrency = 4
         concurrency = max(1, min(concurrency, max(1, len(cfg["functions"]))))
 
+        # issue #41: set MCP_PUBLIC_BASE_URL from the function's public domain so
+        # RFC 9728 /.well-known/oauth-protected-resource works without manual env
+        # (Scaleway does not pass the Host header into the function event).
+        # Opt-out: DEPLOY_SET_PUBLIC_BASE_URL=0. Never overwrite an existing
+        # function-level value; namespace env/secrets stay untouched.
+        set_base_url = (os.environ.get("DEPLOY_SET_PUBLIC_BASE_URL") or "1") != "0"
+
+        def _public_base_url_env(fid, domain):
+            """Merged function-level env with MCP_PUBLIC_BASE_URL set (if absent)."""
+            cur = call_api(api.get_function, function_id=fid, region=region)
+            env = dict(getattr(cur, "environment_variables", None) or {})
+            url = f"https://{domain}"
+            env.setdefault("MCP_PUBLIC_BASE_URL", url)
+            _log(f"public base url: {url}")
+            return env
+
         def _deploy_one(name, fn):
             attrs = _attrs(fn, cfg)
             if name in by_name:
                 fid = by_name[name]
+                domain = domain_by_name.get(name)
+                if set_base_url and domain:
+                    attrs["environment_variables"] = _public_base_url_env(fid, domain)
                 call_api(api.update_function, function_id=fid, region=region, **attrs)
                 _log(f"update {name} ({fid})")
             else:
@@ -599,7 +622,18 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                 )
                 fid = created.id
                 by_name[name] = fid
+                domain = getattr(created, "domain_name", None)
+                domain_by_name[name] = domain
                 _log(f"create {name} ({fid})")
+                if set_base_url and domain:
+                    # domain is only known after create -> set env via update
+                    attrs["environment_variables"] = {
+                        "MCP_PUBLIC_BASE_URL": f"https://{domain}"
+                    }
+                    call_api(
+                        api.update_function, function_id=fid, region=region, **attrs
+                    )
+                    _log(f"public base url: https://{domain}")
             _log(f"upload+redeploy {name} ...")
             _upload_and_redeploy(
                 api, client, fid, zip_path, size, region, attrs["runtime"], put_zip
