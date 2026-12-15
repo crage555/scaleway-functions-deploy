@@ -72,6 +72,14 @@ def test_upload_concurrency_is_a_caller_input():
     assert "DEPLOY_UPLOAD_CONCURRENCY: ${{ inputs.upload_concurrency }}" in WORKFLOW
 
 
+def test_public_base_url_is_a_caller_input_and_documented():
+    # issue #41: MCP_PUBLIC_BASE_URL from the function domain, opt-out input + README
+    assert "set_public_base_url:" in WORKFLOW
+    assert "DEPLOY_SET_PUBLIC_BASE_URL: ${{ inputs.set_public_base_url }}" in WORKFLOW
+    assert "MCP_PUBLIC_BASE_URL" in README
+    assert "DEPLOY_SET_PUBLIC_BASE_URL" in README
+
+
 def test_deploy_job_serialized_per_caller_repo():
     # concurrent deploys in one caller repo must not interleave
     assert "concurrency:" in WORKFLOW

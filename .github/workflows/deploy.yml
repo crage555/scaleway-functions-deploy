@@ -49,6 +49,10 @@ on:
         description: "Parallel zip uploads per function in phase 1 (default 4, e.g. '8'). See issue #34 benchmark."
         required: false
         type: string
+      set_public_base_url:
+        description: "Set MCP_PUBLIC_BASE_URL=https://<function-domain> per function (default '1'; '0' disables). Never overwrites an existing function-level value."
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -196,6 +200,7 @@ jobs:
           DEPLOY_ROOT: ${{ github.workspace }}
           DEPLOY_BUNDLES: ${{ inputs.bundle }}
           DEPLOY_UPLOAD_CONCURRENCY: ${{ inputs.upload_concurrency }}
+          DEPLOY_SET_PUBLIC_BASE_URL: ${{ inputs.set_public_base_url }}
           # SDK preflight step above already verified runtime + auth — skip the
           # duplicate runtime check inside deploy.py
           DEPLOY_PREFLIGHT_DONE: "1"
