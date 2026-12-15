@@ -88,7 +88,7 @@ deploy deterministic.
 ## Usage
 
 Reference this repo as a **reusable workflow**, pinned to a release tag (current:
-**`v1.4.2`** — `bundle:` input requires v1.4+ — check the repo's [tags](https://github.com/crage555/scaleway-functions-deploy/tags)
+**`v1.4.4`** — check the repo's [tags](https://github.com/crage555/scaleway-functions-deploy/tags)
 for newer; always pin a tag/SHA, never `@main`):
 
 ```yaml
@@ -100,8 +100,13 @@ on:
 
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.4.2
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.4.4
     secrets: inherit   # forwards SCW_ACCESS_KEY, SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID (+ optional SCW_ORGANIZATION_ID)
+    # all inputs optional:
+    # with:
+    #   bundle: "owner/repo@<40-char-commit-sha>[:subdir]"  # merged into the zip root
+    #   upload_concurrency: "4"      # parallel phase-1 uploads (default 4)
+    #   set_public_base_url: "1"     # set MCP_PUBLIC_BASE_URL per function (default on)
 ```
 
 In **your** repo you additionally need:
