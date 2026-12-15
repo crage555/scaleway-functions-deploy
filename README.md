@@ -243,3 +243,10 @@ guarded by `tests/test_workflow_gate.py` — do not reintroduce them:
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE).
+
+
+## Trademarks
+
+Scaleway is a trademark of Scaleway SAS. This project is not affiliated with,
+endorsed, or sponsored by Scaleway. "Scaleway" is used descriptively to indicate
+that this project targets the Scaleway API and Scaleway Serverless Functions.
