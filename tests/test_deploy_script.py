@@ -894,8 +894,9 @@ def test_build_zip_bundle_vs_bundle_collision_hints_at_subdir(tmp_path, monkeypa
     b2 = tmp_path / "b2"
     b1.mkdir()
     b2.mkdir()
-    (b1 / "LICENSE").write_text("b1")
-    (b2 / "LICENSE").write_text("b2")
+    # LICENSE is hard-excluded since #48 — use a runtime file for the collision
+    (b1 / "handler.py").write_text("b1")
+    (b2 / "handler.py").write_text("b2")
     bundles = [
         {"owner": "o", "repo": "r1", "sha": SHA, "subdir": None, "src": str(b1)},
         {"owner": "o", "repo": "r2", "sha": SHA, "subdir": None, "src": str(b2)},
@@ -903,7 +904,9 @@ def test_build_zip_bundle_vs_bundle_collision_hints_at_subdir(tmp_path, monkeypa
     try:
         deploy.build_zip({"excludes": []}, str(tmp_path / "b.zip"), bundles)
     except RuntimeError as e:
-        assert "collision" in str(e) and "LICENSE" in str(e) and ":<subdir>" in str(e)
+        assert (
+            "collision" in str(e) and "handler.py" in str(e) and ":<subdir>" in str(e)
+        )
     else:
         raise AssertionError("should fail fast on bundle-vs-bundle collision")
 
