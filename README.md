@@ -147,7 +147,7 @@ In **your** repo you additionally need:
    |---|---|
    | `SCW_ACCESS_KEY` | Access key of the IAM application |
    | `SCW_SECRET_KEY` | Secret key of the IAM application |
-   | `SCW_DEFAULT_PROJECT_ID` | Scaleway project ID (or use `SCW_PROJECT_ID`) |
+   | `SCW_DEFAULT_PROJECT_ID` | Scaleway project ID (only this name — the legacy `SCW_PROJECT_ID` alias was removed; migrate existing consumers) |
    | `SCW_ORGANIZATION_ID` | Optional — Scaleway organization ID |
 
    The region is **not** a secret — it comes from `scwRegion:` in `serverless.yml`
@@ -190,7 +190,7 @@ jobs:
   function: `handler` (required), `privacy`, `httpOption`, `sandbox`,
   `memoryLimit`, `minScale`, `maxScale`, `timeout`, `description`
 - [ ] Secrets set: `SCW_ACCESS_KEY`, `SCW_SECRET_KEY`, `SCW_DEFAULT_PROJECT_ID` (or
-  `SCW_PROJECT_ID`), optional `SCW_ORGANIZATION_ID`; region comes from `scwRegion:`
+  `SCW_DEFAULT_PROJECT_ID`), optional `SCW_ORGANIZATION_ID`; region comes from `scwRegion:`
 - [ ] Key belongs to an IAM **application** with least-privilege scope on the
   namespace — not a user key
 - [ ] Expect **stable endpoint URLs**: functions are matched by name and updated
@@ -223,7 +223,7 @@ Exactly **3 secrets** are required in the caller repo — nothing else (`NS_NAME
 |---|---|---|
 | `SCW_ACCESS_KEY` | `SCW_ACCESS_KEY` | IAM **application** access key — auth for every API call; preflight validates the pair |
 | `SCW_SECRET_KEY` | `SCW_SECRET_KEY` | matching secret key of that application |
-| `SCW_DEFAULT_PROJECT_ID` | `SCW_DEFAULT_PROJECT_ID` | default project of the SDK client — the namespace lives in a project. Canonical name; the workflow still accepts the legacy alias `SCW_PROJECT_ID` for existing consumers, but new setups should use `SCW_DEFAULT_PROJECT_ID` |
+| `SCW_DEFAULT_PROJECT_ID` | `SCW_DEFAULT_PROJECT_ID` | default project of the SDK client — the namespace lives in a project. Only this name is accepted (legacy `SCW_PROJECT_ID` alias removed — migrate) |
 
 The key must belong to an **IAM application**, not a user; values are masked in logs.
 
