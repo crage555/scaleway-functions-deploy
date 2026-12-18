@@ -148,11 +148,13 @@ def test_excluded_helper():
 
 
 class _FakeApi:
-    def __init__(self, existing=(), extra=(), env=None):
+    def __init__(self, existing=(), extra=(), env=None, no_domain=(), domain=None):
         self.calls = []
         self.existing = {f.name: f.id for f in existing}
         self.extra = list(extra)
         self.env = env or {}  # function-level environment_variables from get_function
+        self.no_domain = set(no_domain)  # functions without domain yet (issue #47)
+        self.domain = domain  # domain that get_function reports after the build
 
     def _rec(self, method, **kwargs):
         self.calls.append((method, kwargs))
@@ -175,7 +177,11 @@ class _FakeApi:
         self._rec("list_functions", **kwargs)
         fns = [
             SimpleNamespace(
-                name=n, id=i, domain_name=f"{n}.functions.fnc.fr-par.scw.cloud"
+                name=n,
+                id=i,
+                domain_name=None
+                if n in self.no_domain
+                else f"{n}.functions.fnc.fr-par.scw.cloud",
             )
             for n, i in self.existing.items()
         ]
@@ -211,6 +217,7 @@ class _FakeApi:
             id=kwargs["function_id"],
             status="ready",
             environment_variables=dict(self.env),
+            domain_name=self.domain,
         )
 
     def delete_function(self, **kwargs):
@@ -398,6 +405,40 @@ def test_public_base_url_merge_keeps_existing_value(monkeypatch):
         env_update["environment_variables"]["MCP_PUBLIC_BASE_URL"]
         == "https://custom.example"
     )
+
+
+def test_public_base_url_followup_after_build_when_domain_appears(monkeypatch, capsys):
+    # issue #47: Console-created function has no domain in phase 1 (silent skip is
+    # gone) — the env must be set by a follow-up no-op update after the build
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.delenv("DEPLOY_SET_PUBLIC_BASE_URL", raising=False)  # default: on
+    existing = [SimpleNamespace(name="fct-a", id="fid-existing")]
+    api = _FakeApi(
+        existing=existing,
+        no_domain={"fct-a"},
+        domain="fct-a.functions.fnc.fr-par.scw.cloud",
+    )
+    _run_deploy(api)
+    updates = [c for m, c in api.calls if m == "update_function"]
+    # phase 1: attribute update WITHOUT env (domain was missing)
+    phase1_no_env = [
+        u
+        for u in updates
+        if u.get("function_id") == "fid-existing"
+        and u.get("redeploy") is None
+        and "environment_variables" not in u
+    ]
+    # follow-up after build: no-op update WITH the env
+    followup = [
+        u
+        for u in updates
+        if u.get("function_id") == "fid-existing"
+        and u.get("environment_variables", {}).get("MCP_PUBLIC_BASE_URL")
+        == "https://fct-a.functions.fnc.fr-par.scw.cloud"
+        and u.get("redeploy") is None
+    ]
+    assert phase1_no_env and followup
+    assert "no domain yet" in capsys.readouterr().out
 
 
 def test_public_base_url_disabled_via_env(monkeypatch):
