@@ -593,6 +593,9 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
         # Opt-out: DEPLOY_SET_PUBLIC_BASE_URL=0. Never overwrite an existing
         # function-level value; namespace env/secrets stay untouched.
         set_base_url = (os.environ.get("DEPLOY_SET_PUBLIC_BASE_URL") or "1") != "0"
+        # issue #47: functions without a domain yet (e.g. created in the Console)
+        # get MCP_PUBLIC_BASE_URL in a follow-up update after the first build
+        skipped_base_url = set()
 
         def _public_base_url_env(fid, domain):
             """Merged function-level env with MCP_PUBLIC_BASE_URL set (if absent)."""
@@ -608,8 +611,17 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
             if name in by_name:
                 fid = by_name[name]
                 domain = domain_by_name.get(name)
-                if set_base_url and domain:
-                    attrs["environment_variables"] = _public_base_url_env(fid, domain)
+                if set_base_url:
+                    if domain:
+                        attrs["environment_variables"] = _public_base_url_env(
+                            fid, domain
+                        )
+                    else:
+                        _log(
+                            f"public base url unavailable for {name} (no domain yet)"
+                            " — will be set after build"
+                        )
+                        skipped_base_url.add(name)
                 call_api(api.update_function, function_id=fid, region=region, **attrs)
                 _log(f"update {name} ({fid})")
             else:
@@ -625,15 +637,22 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                 domain = getattr(created, "domain_name", None)
                 domain_by_name[name] = domain
                 _log(f"create {name} ({fid})")
-                if set_base_url and domain:
-                    # domain is only known after create -> set env via update
-                    attrs["environment_variables"] = {
-                        "MCP_PUBLIC_BASE_URL": f"https://{domain}"
-                    }
-                    call_api(
-                        api.update_function, function_id=fid, region=region, **attrs
-                    )
-                    _log(f"public base url: https://{domain}")
+                if set_base_url:
+                    if domain:
+                        # domain is only known after create -> set env via update
+                        attrs["environment_variables"] = {
+                            "MCP_PUBLIC_BASE_URL": f"https://{domain}"
+                        }
+                        call_api(
+                            api.update_function, function_id=fid, region=region, **attrs
+                        )
+                        _log(f"public base url: https://{domain}")
+                    else:
+                        _log(
+                            f"public base url unavailable for {name} (no domain yet)"
+                            " — will be set after build"
+                        )
+                        skipped_base_url.add(name)
             _log(f"upload+redeploy {name} ...")
             _upload_and_redeploy(
                 api, client, fid, zip_path, size, region, attrs["runtime"], put_zip
@@ -655,6 +674,30 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
             raise RuntimeError(f"deploy of function {name} failed: {err}") from err
         # Phase 2: wait for all functions (they build in parallel), one overall deadline
         _wait_all_ready(api, {name: by_name[name] for name in cfg["functions"]}, region)
+
+        # issue #47: functions that had no domain in phase 1 (e.g. created in the
+        # Console) only get one after the first successful build — set the env now
+        # with a no-op update (redeploy=false -> no rebuild). Costs nothing on
+        # normal deploys: this only runs for functions that were skipped above.
+        if set_base_url and skipped_base_url:
+            for name in sorted(skipped_base_url):
+                fid = by_name[name]
+                cur = call_api(api.get_function, function_id=fid, region=region)
+                domain = getattr(cur, "domain_name", None)
+                if not domain:
+                    _log(f"public base url still unavailable for {name} — skipping")
+                    continue
+                url = f"https://{domain}"
+                env = dict(getattr(cur, "environment_variables", None) or {})
+                if "MCP_PUBLIC_BASE_URL" not in env:
+                    env["MCP_PUBLIC_BASE_URL"] = url
+                    call_api(
+                        api.update_function,
+                        function_id=fid,
+                        region=region,
+                        environment_variables=env,
+                    )
+                _log(f"public base url set after build: {url}")
 
         if prune:
             for name, fid in by_name.items():
