@@ -36,8 +36,23 @@ package:
     - "!docs/**"
     - "!deploy-template/**"
     - "!README.md"
+    - "!LICENSE"
+    - "!SECURITY.md"
+    - "!pyproject.toml"
+    - "!ruff.toml"
+    - "!requirements*.txt"
+    - "!.gitignore"
     - "!serverless.yml"
     - "!serverless.yml.example"
+    - "!.serverless/**"
+    - "!.pre-commit-config.yaml"
+    - "!.pytest_cache/**"
+    - "!.ruff_cache/**"
+    - "!.bundle/**"
+    - "!.deploy-tooling/**"
+    # Ship only handler dirs + bundled packages (e.g. shared_pkg/).
+    # Dev artifacts above are additionally hard-excluded by build_zip
+    # even if patterns are incomplete.
     # Shared code (e.g. a common/ package) must NOT be excluded
     # if the handlers import it.
 
