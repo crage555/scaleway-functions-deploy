@@ -54,7 +54,19 @@ BUNDLE_WORK = os.environ.get("DEPLOY_BUNDLE_WORK_DIR") or os.path.join(
     ROOT, ".bundle-work"
 )
 # never land in the zip (tooling/bundle work dirs = leak vector)
-ALWAYS_EXCLUDED = [".deploy-tooling/**", ".bundle-work/**"]
+# never land in the zip (tooling/bundle work dirs = leak vector). issue #48:
+# dev artifacts are never runtime files — hard-excluded regardless of the
+# consumer's package.patterns (root-anchored names also match bundle root files)
+ALWAYS_EXCLUDED = [
+    ".deploy-tooling/**",
+    ".bundle-work/**",
+    ".serverless/**",
+    ".pytest_cache/**",
+    ".ruff_cache/**",
+    ".pre-commit-config.yaml",
+    "LICENSE",
+    "SECURITY.md",
+]
 BUNDLE_RE = re.compile(
     r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)@([0-9a-fA-F]{40})(?::([A-Za-z0-9_./-]+))?$"
 )
@@ -276,7 +288,15 @@ def build_zip(cfg, dest, bundles=None):
                 dirnames[:] = [
                     d
                     for d in dirnames
-                    if d not in ("node_modules", ".git", "__pycache__")
+                    if d
+                    not in (
+                        "node_modules",
+                        ".git",
+                        "__pycache__",
+                        ".serverless",
+                        ".pytest_cache",
+                        ".ruff_cache",
+                    )
                 ]
                 for f in filenames:
                     full = os.path.join(dirpath, f)
@@ -304,6 +324,9 @@ def build_zip(cfg, dest, bundles=None):
                     "__pycache__",
                     ".deploy-tooling",
                     ".bundle-work",
+                    ".serverless",
+                    ".pytest_cache",
+                    ".ruff_cache",
                 )
             ]
             for f in filenames:

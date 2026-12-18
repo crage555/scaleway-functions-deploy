@@ -8,6 +8,7 @@ imports in deploy.py are lazy, so these tests run without the SDK installed
 
 import os
 import sys
+import tempfile
 import types
 import urllib.error
 import urllib.request
@@ -86,12 +87,20 @@ def test_attrs_map_serverless_keys_to_sdk_kwargs():
 
 
 def test_build_zip_excludes_patterns(tmp_path):
-    cfg = _cfg()
+    # minimal synthetic cfg — the full example file now excludes nearly everything
+    cfg = deploy.parse_serverless_yml(
+        "service: x\nprovider:\n  name: scaleway\n  runtime: python314\n"
+        "  scwRegion: fr-par\npackage:\n  patterns:\n"
+        '    - "!tests/**"\n    - "!scripts/**"\n    - "!.github/**"\n'
+        '    - "!README.md"\n'
+    )
     dest = str(tmp_path / "b.zip")
     n = deploy.build_zip(cfg, dest)
     names = zipfile.ZipFile(dest).namelist()
     assert n == len(names) and n > 0
-    assert "LICENSE" in names  # not excluded -> included
+    assert (
+        "LICENSE" not in names
+    )  # hard-excluded since issue #48 (never a runtime file)
     assert not any(x.startswith("tests/") for x in names)
     assert not any(x.startswith("scripts/") for x in names)  # deploy tool not in zip
     assert not any(x.startswith("node_modules/") for x in names)
@@ -897,6 +906,75 @@ def test_build_zip_bundle_vs_bundle_collision_hints_at_subdir(tmp_path, monkeypa
         assert "collision" in str(e) and "LICENSE" in str(e) and ":<subdir>" in str(e)
     else:
         raise AssertionError("should fail fast on bundle-vs-bundle collision")
+
+
+def test_build_zip_hard_excludes_dev_artifacts(tmp_path, monkeypatch):
+    # issue #48: dev artifacts never reach the zip, even without consumer patterns
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "handler.py").write_text("x")
+    for junk in (
+        ".serverless/old.zip",
+        ".pytest_cache/x",
+        ".ruff_cache/x",
+        ".pre-commit-config.yaml",
+        "LICENSE",
+        "SECURITY.md",
+    ):
+        f = tmp_path / junk
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("junk")
+    # bundle src lives under .bundle-work (excluded from the ROOT walk);
+    # zip dest outside ROOT so it is not picked up by the walk either
+    bundle_src = tmp_path / ".bundle-work" / "bundle"
+    bundle_src.mkdir(parents=True)
+    (bundle_src / "LICENSE").write_text("bundle license")  # bundle root file too
+    (bundle_src / "pkg").mkdir()
+    (bundle_src / "pkg" / "__init__.py").write_text("v=1")
+    bundles = [
+        {"owner": "o", "repo": "r", "sha": SHA, "subdir": None, "src": str(bundle_src)}
+    ]
+    dest = os.path.join(tempfile.mkdtemp(), "b.zip")
+    deploy.build_zip({"excludes": []}, dest, bundles)
+    with zipfile.ZipFile(dest) as z:
+        names = set(z.namelist())
+    assert names == {"handler.py", "pkg/__init__.py"}, names
+
+
+def test_example_patterns_are_known_safe_names():
+    # serverless.yml.example must stay in sync with the hard-excluded/known set
+    import re as _re
+
+    text = open(os.path.join(_ROOT, "serverless.yml.example"), encoding="utf-8").read()
+    pats = _re.findall(r'^\s+- "(![^"]+)"', text, _re.M)
+    assert pats, "no patterns found in example"
+    known = {
+        "!node_modules/**",
+        "!.git/**",
+        "!**/__pycache__/**",
+        "!*.pyc",
+        "!tests/**",
+        "!scripts/**",
+        "!.github/**",
+        "!docs/**",
+        "!deploy-template/**",
+        "!README.md",
+        "!LICENSE",
+        "!SECURITY.md",
+        "!pyproject.toml",
+        "!ruff.toml",
+        "!requirements*.txt",
+        "!.gitignore",
+        "!serverless.yml",
+        "!serverless.yml.example",
+        "!.serverless/**",
+        "!.pre-commit-config.yaml",
+        "!.pytest_cache/**",
+        "!.ruff_cache/**",
+        "!.bundle/**",
+        "!.deploy-tooling/**",
+    }
+    unknown = [p for p in pats if p not in known]
+    assert not unknown, f"unknown patterns in example: {unknown}"
 
 
 def test_deploy_validates_bundles_before_any_api_call(monkeypatch):
