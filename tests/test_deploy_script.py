@@ -980,6 +980,38 @@ def test_example_patterns_are_known_safe_names():
     assert not unknown, f"unknown patterns in example: {unknown}"
 
 
+def test_build_zip_fails_fast_on_stdlib_shadowing_bundle(tmp_path, monkeypatch):
+    # issue #57: a :subdir bundle whose contents include http.py at zip root
+    # would shadow stdlib http and crash the worker at boot -> fail fast
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "handler.py").write_text("repo")
+    src = tmp_path / ".bundle-work" / "b0"
+    src.mkdir(parents=True)
+    (src / "http.py").write_text("bundle http")
+    (src / "gateway.py").write_text("x")
+    bundles = [{"owner": "o", "repo": "r", "sha": SHA, "subdir": None, "src": str(src)}]
+    dest = os.path.join(tempfile.mkdtemp(), "b.zip")
+    try:
+        deploy.build_zip({"excludes": []}, dest, bundles)
+    except RuntimeError as e:
+        assert "shadows stdlib module 'http'" in str(e) and ":subdir" in str(e)
+    else:
+        raise AssertionError("must fail fast on stdlib shadowing")
+
+
+def test_build_zip_fails_fast_on_stdlib_shadowing_repo_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "handler.py").write_text("x")
+    (tmp_path / "json.py").write_text("shadow")
+    dest = os.path.join(tempfile.mkdtemp(), "b.zip")
+    try:
+        deploy.build_zip({"excludes": []}, dest)
+    except RuntimeError as e:
+        assert "shadows stdlib module 'json'" in str(e)
+    else:
+        raise AssertionError("must fail fast on stdlib shadowing repo file")
+
+
 def test_deploy_validates_bundles_before_any_api_call(monkeypatch):
     api = _FakeApi()
     _cfg_from_text(monkeypatch, TEST_YML)

@@ -172,6 +172,10 @@ jobs:
 ```
 
 - Format: `owner/repo@<40-char-commit-sha>[:subdir]`, multiple bundles
+  - **`:subdir` flattens**: the subdir's *contents* land individually at the zip root
+    (a `pkg/` inside it would be unpacked, not kept as a package). Use it only for
+    directories meant to sit at the root — never for importable packages. A zip-root
+    file shadowing a stdlib module (e.g. `http.py`) fails the build fast (#57).
   `;`-separated. **SHA-pin only** — tags/branches are rejected.
 - Bundles are validated and fetched via `git` (`--depth 1` at the exact SHA)
   **before any Scaleway API call**; `GITHUB_TOKEN` is used for private repos
