@@ -835,7 +835,13 @@ def test_build_zip_merges_bundle_into_root_and_excludes_tooling_dirs(
     (bundle_src / "scw_mcp").mkdir(parents=True)
     (bundle_src / "scw_mcp" / "__init__.py").write_text("v=1")
     bundles = [
-        {"owner": "crage555", "repo": "scaleway-mcp-common", "sha": SHA, "subdir": None, "src": str(bundle_src)}
+        {
+            "owner": "crage555",
+            "repo": "scaleway-mcp-common",
+            "sha": SHA,
+            "subdir": None,
+            "src": str(bundle_src),
+        }
     ]
     dest = str(tmp_path / "b.zip")
     n = deploy.build_zip({"excludes": []}, dest, bundles)
@@ -853,7 +859,15 @@ def test_build_zip_fails_fast_on_bundle_collision(tmp_path, monkeypatch):
     src = tmp_path / "src"
     src.mkdir()
     (src / "handler.py").write_text("bundle")
-    bundles = [{"owner": "crage555", "repo": "scaleway-mcp-common", "sha": SHA, "subdir": None, "src": str(src)}]
+    bundles = [
+        {
+            "owner": "crage555",
+            "repo": "scaleway-mcp-common",
+            "sha": SHA,
+            "subdir": None,
+            "src": str(src),
+        }
+    ]
     try:
         deploy.build_zip({"excludes": []}, str(tmp_path / "b.zip"), bundles)
     except RuntimeError as e:
@@ -908,7 +922,15 @@ def test_build_zip_applies_package_patterns_to_bundle_files(tmp_path, monkeypatc
     (src / ".github").mkdir()
     (src / ".github" / "w.yml").write_text("w")
     (src / "pyproject.toml").write_text("p")
-    bundles = [{"owner": "crage555", "repo": "scaleway-mcp-common", "sha": SHA, "subdir": None, "src": str(src)}]
+    bundles = [
+        {
+            "owner": "crage555",
+            "repo": "scaleway-mcp-common",
+            "sha": SHA,
+            "subdir": None,
+            "src": str(src),
+        }
+    ]
     cfg = {"excludes": ["tests/**", ".github/**", "pyproject.toml"]}
     names = zipfile.ZipFile(
         deploy.build_zip(cfg, str(tmp_path / "b.zip"), bundles)
@@ -938,5 +960,11 @@ def test_parse_bundles_rejects_path_traversal_subdir():
         else:
             raise AssertionError(f"sollte ablehnen: {bad}")
     # allowed subdirs stay valid
-    assert deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}:scw_mcp")[0]["subdir"] == "scw_mcp"
-    assert deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}:a/b")[0]["subdir"] == "a/b"
+    assert (
+        deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}:scw_mcp")[0]["subdir"]
+        == "scw_mcp"
+    )
+    assert (
+        deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}:a/b")[0]["subdir"]
+        == "a/b"
+    )
