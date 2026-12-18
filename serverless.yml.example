@@ -4,6 +4,9 @@
 # service:   name of the EXISTING Scaleway namespace (create it in the Console).
 #            deploy.py matches namespace + functions by name and updates by ID
 #            -> endpoint URLs stay stable.
+#            IAM: read on the project is enough for preflight; WRITE must be
+#            allowed on this namespace resource — see README "Required IAM
+#            permissions" (403 on update_function = missing write permission).
 # scwRegion: fr-par (or nl-ams / pl-waw).
 #
 # Function secrets/env live on the NAMESPACE (Console -> Namespace ->
