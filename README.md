@@ -212,19 +212,26 @@ needs, in the target region (e.g. `fr-par`), on the **target namespace resource*
   scoped to another namespace → preflight green, then `update_function` fails with
   `403 {"message":"Not authorized"}` while all read calls succeed
 
-Secrets in the caller repo — the deploy tooling reads exactly these `SCW_*` values
-(`NS_NAME`/`NS_REGION`/`NS_RUNTIME` are not secrets; the workflow derives them from
+Exactly **3 secrets** are required in the caller repo — nothing else (`NS_NAME`/
+`NS_REGION`/`NS_RUNTIME` are not secrets; the workflow derives them from
 `serverless.yml` or the workflow inputs):
 
-| Secret (caller repo) | Env var in the job | Required | Why |
-|---|---|---|---|
-| `SCW_ACCESS_KEY` | `SCW_ACCESS_KEY` | **yes** | IAM **application** access key — auth for every API call; preflight validates the pair |
-| `SCW_SECRET_KEY` | `SCW_SECRET_KEY` | **yes** | matching secret key of that application |
-| `SCW_DEFAULT_PROJECT_ID` (or `SCW_PROJECT_ID`) | `SCW_DEFAULT_PROJECT_ID` | **yes** | default project of the SDK client — the namespace lives in a project |
-| `SCW_ORGANIZATION_ID` | `SCW_DEFAULT_ORGANIZATION_ID` | no | only needed when the IAM application/key is organization-scoped; project-scoped keys work without it |
-| — (region) | `SCW_DEFAULT_REGION` | no | set by the workflow from `scwRegion:` in serverless.yml (or the `region` input) — consumers normally do not set it |
+| Secret (caller repo) | Env var in the job | Why |
+|---|---|---|
+| `SCW_ACCESS_KEY` | `SCW_ACCESS_KEY` | IAM **application** access key — auth for every API call; preflight validates the pair |
+| `SCW_SECRET_KEY` | `SCW_SECRET_KEY` | matching secret key of that application |
+| `SCW_DEFAULT_PROJECT_ID` (or `SCW_PROJECT_ID`) | `SCW_DEFAULT_PROJECT_ID` | default project of the SDK client — the namespace lives in a project |
 
 The key must belong to an **IAM application**, not a user; values are masked in logs.
+
+On top of the secrets, the permission is **binary**: the application needs write access
+to Functions **on the target namespace resource** (e.g. `FunctionsFullAccess` scoped to
+that namespace) — the preflight write-probe fails fast with 403 if it is missing.
+
+Only in a special setup: `SCW_ORGANIZATION_ID` (→ `SCW_DEFAULT_ORGANIZATION_ID`) is
+needed **only** when the IAM application is organization-scoped; project-scoped keys
+(the common case) work without it. The region is not a secret at all — the workflow
+sets `SCW_DEFAULT_REGION` from `scwRegion:` in serverless.yml (or the `region` input).
 Note: your functions' own runtime env vars/secrets live on the Scaleway **namespace**
 (Console) — the deploy never touches them. The only function-level variable it sets is
 `MCP_PUBLIC_BASE_URL` (see above, opt-out available). Each additional namespace the
