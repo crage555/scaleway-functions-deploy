@@ -160,7 +160,7 @@ checks, and deploys all functions. Updating the pipeline = bumping the pinned ta
 ### Bundling shared code (`bundle:` input, v1.4+)
 
 Merge additional code into the function zip root — e.g. the shared
-[`scw_mcp`](https://github.com/crage555/scaleway-mcp-common) package:
+`shared_pkg/` package:
 
 ```yaml
 jobs:
@@ -168,7 +168,7 @@ jobs:
     uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.4.2
     secrets: inherit
     with:
-      bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
+      bundle: "owner/repo@<40-char-commit-sha>"
 ```
 
 - Format: `owner/repo@<40-char-commit-sha>[:subdir]`, multiple bundles
