@@ -18,7 +18,13 @@ def _load():
     return mod
 
 
-def _fake_sdk(monkeypatch, status=None, runtimes=("python313", "python314")):
+def _fake_sdk(
+    monkeypatch,
+    status=None,
+    runtimes=("python313", "python314"),
+    functions=("fct-a",),
+    write_status=None,
+):
     scw = types.ModuleType("scaleway")
     scw.Client = lambda **kw: None
     fn = types.ModuleType("scaleway.function")
@@ -28,21 +34,35 @@ def _fake_sdk(monkeypatch, status=None, runtimes=("python313", "python314")):
         def __init__(self, client):
             pass
 
-        def list_function_runtimes(self, **kw):
-            if status is not None:
-                exc = Exception(f"HTTP {status}")
-                exc.status_code = status
+        def _maybe_raise(self, code):
+            if code is not None:
+                exc = Exception(f"HTTP {code}")
+                exc.status_code = code
                 raise exc
+
+        def list_function_runtimes(self, **kw):
+            self._maybe_raise(status)
             return types.SimpleNamespace(
                 runtimes=[types.SimpleNamespace(name=n) for n in runtimes]
             )
 
         def list_namespaces(self, **kw):
-            if status is not None:
-                exc = Exception(f"HTTP {status}")
-                exc.status_code = status
-                raise exc
-            return types.SimpleNamespace(namespaces=[])
+            self._maybe_raise(status)
+            return types.SimpleNamespace(
+                namespaces=[types.SimpleNamespace(id="ns-1", name="ns-test")]
+            )
+
+        def list_functions(self, **kw):
+            self._maybe_raise(status)
+            return types.SimpleNamespace(
+                functions=[
+                    types.SimpleNamespace(id=f"id-{n}", name=n) for n in functions
+                ]
+            )
+
+        def update_function(self, **kw):
+            self._maybe_raise(write_status)
+            return types.SimpleNamespace(id=kw["function_id"])
 
     v1.FunctionV1Beta1API = _API
     fn.v1beta1 = v1
@@ -79,12 +99,44 @@ def test_unknown_runtime_fails(monkeypatch, capsys):
     assert "python999" in capsys.readouterr().out
 
 
-def test_happy_path(monkeypatch, capsys):
+def _env(monkeypatch, runtime="python314"):
     monkeypatch.setenv("SCW_ACCESS_KEY", "k")
     monkeypatch.setenv("SCW_SECRET_KEY", "s")
     monkeypatch.setenv("SCW_DEFAULT_PROJECT_ID", "p")
     monkeypatch.setenv("NS_REGION", "fr-par")
-    monkeypatch.setenv("NS_RUNTIME", "python314")
+    monkeypatch.setenv("NS_RUNTIME", runtime)
+    monkeypatch.setenv("NS_NAME", "ns-test")
+
+
+def test_happy_path(monkeypatch, capsys):
+    _env(monkeypatch)
     _fake_sdk(monkeypatch)
     assert _load().main() == 0
-    assert "Preflight OK" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Preflight OK" in out and "write probe OK" in out
+
+
+def test_write_probe_403_fails_fast_with_actionable_message(monkeypatch, capsys):
+    # issue #45: read-only permission set passes reads but must fail HERE,
+    # not later at update_function mid-deploy
+    _env(monkeypatch)
+    _fake_sdk(monkeypatch, write_status=403)
+    assert _load().main() == 1
+    out = capsys.readouterr().out
+    assert "::error::" in out and "write permission missing" in out
+    assert "ns-test" in out
+
+
+def test_write_probe_empty_namespace_warns_but_passes(monkeypatch, capsys):
+    _env(monkeypatch)
+    _fake_sdk(monkeypatch, functions=())
+    assert _load().main() == 0
+    out = capsys.readouterr().out
+    assert "not probed" in out and "Preflight OK" in out
+
+
+def test_write_probe_other_error_fails(monkeypatch, capsys):
+    _env(monkeypatch)
+    _fake_sdk(monkeypatch, write_status=500)
+    assert _load().main() == 1
+    assert "write probe failed" in capsys.readouterr().out
