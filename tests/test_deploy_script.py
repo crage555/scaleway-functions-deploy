@@ -8,6 +8,7 @@ imports in deploy.py are lazy, so these tests run without the SDK installed
 
 import os
 import sys
+import tempfile
 import types
 import urllib.error
 import urllib.request
@@ -86,7 +87,12 @@ def test_attrs_map_serverless_keys_to_sdk_kwargs():
 
 
 def test_build_zip_excludes_patterns(tmp_path):
-    cfg = _cfg()
+    # minimal synthetic cfg — the full example file now excludes nearly everything
+    cfg = deploy.parse_serverless_yml(
+        "service: x\nprovider:\n  name: scaleway\n  runtime: python314\n"
+        "  scwRegion: fr-par\npackage:\n  patterns:\n"
+        '    - "!tests/**"\n    - "!scripts/**"\n'
+    )
     dest = str(tmp_path / "b.zip")
     n = deploy.build_zip(cfg, dest)
     names = zipfile.ZipFile(dest).namelist()
@@ -879,16 +885,19 @@ def test_build_zip_hard_excludes_dev_artifacts(tmp_path, monkeypatch):
         f = tmp_path / junk
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text("junk")
-    bundle_src = tmp_path / "bundle"
-    bundle_src.mkdir()
+    # bundle src lives under .bundle-work (excluded from the ROOT walk);
+    # zip dest outside ROOT so it is not picked up by the walk either
+    bundle_src = tmp_path / ".bundle-work" / "bundle"
+    bundle_src.mkdir(parents=True)
     (bundle_src / "LICENSE").write_text("bundle license")  # bundle root file too
     (bundle_src / "pkg").mkdir()
     (bundle_src / "pkg" / "__init__.py").write_text("v=1")
     bundles = [
         {"owner": "o", "repo": "r", "sha": SHA, "subdir": None, "src": str(bundle_src)}
     ]
-    deploy.build_zip({"excludes": []}, str(tmp_path / "b.zip"), bundles)
-    with zipfile.ZipFile(tmp_path / "b.zip") as z:
+    dest = os.path.join(tempfile.mkdtemp(), "b.zip")
+    deploy.build_zip({"excludes": []}, dest, bundles)
+    with zipfile.ZipFile(dest) as z:
         names = set(z.namelist())
     assert names == {"handler.py", "pkg/__init__.py"}, names
 
