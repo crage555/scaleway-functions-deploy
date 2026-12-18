@@ -38,7 +38,7 @@ def main():
     api = FunctionV1Beta1API(client)
     try:
         runtimes = api.list_function_runtimes(region=region)
-        api.list_namespaces(region=region)
+        ns_resp = api.list_namespaces(region=region)
     except Exception as e:
         code = getattr(e, "status_code", None)
         if code in (401, 403):
@@ -56,6 +56,44 @@ def main():
             f"available: {', '.join(names)}"
         )
         return 1
+    # issue #45: a read-only permission set passes the checks above but fails later
+    # at update_function with 403 — probe the write permission now with a no-op
+    # update (redeploy=False, no config change) on the first function.
+    ns_name = os.environ.get("NS_NAME", "")
+    ns = next(
+        (n for n in ns_resp.namespaces if getattr(n, "name", "") == ns_name), None
+    )
+    if ns is None:
+        print(
+            f"::warning::namespace '{ns_name}' not visible in {region} — "
+            "deploy will fail if it does not exist"
+        )
+    else:
+        fns = api.list_functions(namespace_id=ns.id, region=region, page_size=1)
+        if fns.functions:
+            first = fns.functions[0]
+            try:
+                api.update_function(function_id=first.id, region=region, redeploy=False)
+            except Exception as e:
+                code = getattr(e, "status_code", None)
+                if code == 403:
+                    print(
+                        f"::error::write permission missing on namespace '{ns_name}' "
+                        f"(403 on no-op update_function of '{first.name}') — attach a "
+                        "write-level Functions permission set (e.g. FunctionsFullAccess) "
+                        "scoped to this namespace resource"
+                    )
+                    return 1
+                print(f"::error::SDK write probe failed: {type(e).__name__}: {e}")
+                return 1
+            print(
+                f"write probe OK on '{first.name}' (no-op update_function, redeploy=false)"
+            )
+        else:
+            print(
+                "::warning::namespace visible but empty — write permission not probed "
+                "(no function yet); the deploy verifies it on first create/update"
+            )
     print(
         f"Preflight OK (SDK): key pair valid, runtime '{runtime}' available in {region}"
     )

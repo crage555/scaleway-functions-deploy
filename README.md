@@ -200,6 +200,36 @@ Do not reintroduce the two reusable-workflow pitfalls — see
 `hashFiles()` is not allowed in a job-level `if`, and the tooling checkout must
 use `job.workflow_sha` (not `github.action_ref` / `github.workflow_ref`).
 
+## Required IAM permissions
+
+The deploy workflow (preflight + `scripts/deploy.py` via the `scaleway` SDK `function.v1beta1`)
+needs, in the target region (e.g. `fr-par`), on the **target namespace resource**:
+
+- **Read:** list/get namespaces, list/get functions, list runtimes — a project-wide read
+  permission is enough for the preflight (it verifies the key pair + namespace visibility)
+- **Write:** create/update function, upload function code (presigned PUT), trigger redeploy —
+  these must be allowed **on the namespace resource**. Typical misconfiguration: a policy
+  scoped to another namespace → preflight green, then `update_function` fails with
+  `403 {"message":"Not authorized"}` while all read calls succeed
+
+Secrets in the caller repo: `SCW_ACCESS_KEY`, `SCW_SECRET_KEY`, `SCW_DEFAULT_PROJECT_ID`
+(or `SCW_PROJECT_ID`), optional `SCW_ORGANIZATION_ID` — the key must belong to an
+**IAM application**, not a user; values are masked in logs. Each additional namespace the
+same IAM application should deploy to must be added to the policy resources (or a second
+policy attached). Caller repo: Actions permission "Allow all actions and reusable workflows"
+(this callee repo is public, so no Actions-access sharing is needed).
+
+**Reading preflight errors:** `Preflight OK` proves the key pair + read access + runtime.
+Since v1.4.5 the SDK preflight also probes the **write** permission with a no-op
+`update_function(redeploy=false)` on the first function (on an empty namespace it warns
+instead — the deploy then verifies write on first create/update). Symptom map:
+
+| Symptom | Meaning |
+|---|---|
+| `401 denied_authentication` / `invalid_argument` | credential invalid or malformed — key must be an IAM application key |
+| `403` on GET/list calls | wrong principal or policy scope |
+| `403` only on PATCH/`update_function` | permission set lacks write rights on the namespace |
+
 ## How to bump the SDK safely
 
 1. Dependabot opens a weekly PR for `scripts/requirements-deploy.txt`
