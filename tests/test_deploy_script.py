@@ -734,18 +734,18 @@ SHA = "a" * 40
 
 
 def test_parse_bundles_valid_single_multi_subdir():
-    bs = deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}")
+    bs = deploy.parse_bundles(f"o/r@{SHA}")
     assert bs == [
         {
-            "owner": "crage555",
-            "repo": "scaleway-mcp-common",
+            "owner": "o",
+            "repo": "r",
             "sha": SHA,
             "subdir": None,
             "src": None,
         }
     ]
-    bs = deploy.parse_bundles(f"o/r@{SHA.upper()}:scw_mcp ; o2/r2@{'b' * 40} ;")
-    assert bs[0]["sha"] == SHA and bs[0]["subdir"] == "scw_mcp"
+    bs = deploy.parse_bundles(f"o/r@{SHA.upper()}:pkg ; o2/r2@{'b' * 40} ;")
+    assert bs[0]["sha"] == SHA and bs[0]["subdir"] == "pkg"
     assert bs[1]["owner"] == "o2" and bs[1]["subdir"] is None
     assert deploy.parse_bundles("") == []
     assert deploy.parse_bundles("  ; ; ") == []
@@ -832,8 +832,8 @@ def test_build_zip_merges_bundle_into_root_and_excludes_tooling_dirs(
     (tmp_path / ".bundle-work").mkdir()
     (tmp_path / ".bundle-work" / "y.py").write_text("work")
     bundle_src = tmp_path / "bundle-src"
-    (bundle_src / "scw_mcp").mkdir(parents=True)
-    (bundle_src / "scw_mcp" / "__init__.py").write_text("v=1")
+    (bundle_src / "pkg").mkdir(parents=True)
+    (bundle_src / "pkg" / "__init__.py").write_text("v=1")
     bundles = [
         {"owner": "o", "repo": "r", "sha": SHA, "subdir": None, "src": str(bundle_src)}
     ]
@@ -841,7 +841,7 @@ def test_build_zip_merges_bundle_into_root_and_excludes_tooling_dirs(
     n = deploy.build_zip({"excludes": []}, dest, bundles)
     names = zipfile.ZipFile(dest).namelist()
     assert n == len(names)
-    assert "scw_mcp/__init__.py" in names  # bundle im Zip-Root
+    assert "pkg/__init__.py" in names  # bundle im Zip-Root
     assert "handler.py" in names
     assert not any(x.startswith(".deploy-tooling") for x in names)
     assert not any(x.startswith(".bundle-work") for x in names)
@@ -903,8 +903,8 @@ def test_deploy_fetches_bundle_and_merges_into_zip(monkeypatch, tmp_path):
     _cfg_from_text(monkeypatch, TEST_YML)
     monkeypatch.setattr(deploy, "BUNDLE_SPEC", f"o/r@{SHA}")
     bundle_src = tmp_path / "b0"
-    (bundle_src / "scw_mcp").mkdir(parents=True)
-    (bundle_src / "scw_mcp" / "__init__.py").write_text("v=1")
+    (bundle_src / "pkg").mkdir(parents=True)
+    (bundle_src / "pkg" / "__init__.py").write_text("v=1")
     monkeypatch.setattr(
         deploy,
         "fetch_bundles",
@@ -914,7 +914,7 @@ def test_deploy_fetches_bundle_and_merges_into_zip(monkeypatch, tmp_path):
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     puts = _run_deploy(api)
     names = zipfile.ZipFile(__import__("io").BytesIO(puts[0]["zip_bytes"])).namelist()
-    assert "scw_mcp/__init__.py" in names
+    assert "pkg/__init__.py" in names
     assert f"o/r@{SHA}" in summary.read_text()
 
 
@@ -924,8 +924,8 @@ def test_build_zip_applies_package_patterns_to_bundle_files(tmp_path, monkeypatc
     monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
     (tmp_path / "handler.py").write_text("h=1")
     src = tmp_path / "src"
-    (src / "scw_mcp").mkdir(parents=True)
-    (src / "scw_mcp" / "__init__.py").write_text("v=1")
+    (src / "pkg").mkdir(parents=True)
+    (src / "pkg" / "__init__.py").write_text("v=1")
     (src / "tests").mkdir()
     (src / "tests" / "t.py").write_text("t")
     (src / ".github").mkdir()
@@ -937,7 +937,7 @@ def test_build_zip_applies_package_patterns_to_bundle_files(tmp_path, monkeypatc
         deploy.build_zip(cfg, str(tmp_path / "b.zip"), bundles)
         and str(tmp_path / "b.zip")
     ).namelist()
-    assert "scw_mcp/__init__.py" in names
+    assert "pkg/__init__.py" in names
     assert "handler.py" in names
     assert not any(x.startswith("tests/") for x in names)
     assert not any(x.startswith(".github/") for x in names)
@@ -961,5 +961,5 @@ def test_parse_bundles_rejects_path_traversal_subdir():
         else:
             raise AssertionError(f"sollte ablehnen: {bad}")
     # allowed subdirs stay valid
-    assert deploy.parse_bundles(f"o/r@{SHA}:scw_mcp")[0]["subdir"] == "scw_mcp"
+    assert deploy.parse_bundles(f"o/r@{SHA}:pkg")[0]["subdir"] == "pkg"
     assert deploy.parse_bundles(f"o/r@{SHA}:a/b")[0]["subdir"] == "a/b"
