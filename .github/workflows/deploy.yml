@@ -19,7 +19,7 @@
 #
 # Optional input `bundle`: extra code merged into the function zip root, e.g.
 #   with:
-#     bundle: "owner/repo@<40-char-commit-sha>"
+#     bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
 #   Format: owner/repo@<40-char-sha>[:subdir], ';'-separated — SHA-pin only.
 #   Bundles are validated and fetched via git BEFORE any Scaleway API call;
 #   GITHUB_TOKEN is used for private repos and never logged. `.deploy-tooling/`
