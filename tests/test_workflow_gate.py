@@ -47,10 +47,14 @@ def test_every_secret_checked_in_bash_preflight_is_mapped_to_env():
     # regression for #23: the bash loop checks SCW_ACCESS_KEY but the step env
     # must map it too, otherwise ${!SCW_ACCESS_KEY} is always empty and every
     # run fails "missing or empty"
-    assert "for s in SCW_ACCESS_KEY SCW_SECRET_KEY SCW_PROJECT_ID; do" in WORKFLOW
+    assert (
+        "for s in SCW_ACCESS_KEY SCW_SECRET_KEY SCW_DEFAULT_PROJECT_ID; do" in WORKFLOW
+    )
+    # the legacy SCW_PROJECT_ID alias must be gone — consumers migrate to SCW_DEFAULT_PROJECT_ID
+    assert "secrets.SCW_PROJECT_ID" not in WORKFLOW
     # env block of the bash preflight step (up to its run:) must map every name
     preflight_env = WORKFLOW.split("- name: Preflight\n", 1)[1].split("run:", 1)[0]
-    for secret in ("SCW_ACCESS_KEY", "SCW_SECRET_KEY", "SCW_PROJECT_ID"):
+    for secret in ("SCW_ACCESS_KEY", "SCW_SECRET_KEY", "SCW_DEFAULT_PROJECT_ID"):
         assert f"{secret}: ${{{{ secrets." in preflight_env, secret
 
 
