@@ -59,7 +59,8 @@ deploy deterministic.
   in the synthetic benchmark (pool 4: 1.2 s vs. pool 1: 4.0 s for 10 × 0.4 s
   simulated uploads — `python3 tests/bench_upload_pool.py`), and the parallel
   path was validated in a real consumer deploy on `v1.4.4`. Real-world gains
-  plateau at the runner's shared egress bandwidth, so the default stays at 4.
+  plateau at the runner's shared egress bandwidth. The default of 4 was validated
+  with real consumer deploys — keep it unless your zip is large and runs show headroom.
 - **Automatic `MCP_PUBLIC_BASE_URL` (RFC 9728):** each function's public domain
   (`<fn>.functions.fnc.<region>.scw.cloud`, read from the API) is set as the
   function-level env var `MCP_PUBLIC_BASE_URL` on create/update, so
