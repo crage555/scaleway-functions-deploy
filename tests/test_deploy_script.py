@@ -810,19 +810,19 @@ def test_fetch_bundles_uses_exact_sha_and_checks_subdir(monkeypatch, tmp_path):
     def fake_run_git(args, cwd, env):
         calls.append(list(args))
         if args[:2] == ["remote", "add"]:
-            assert args[3] == "https://github.com/o/r.git"
+            assert args[3] == "https://github.com/crage555/scaleway-mcp-common.git"
         if args[0] == "checkout":
-            os.makedirs(os.path.join(cwd, "pkg"), exist_ok=True)
-            open(os.path.join(cwd, "pkg", "mod.py"), "w").write("x=1")
+            os.makedirs(os.path.join(cwd, "scw_mcp"), exist_ok=True)
+            open(os.path.join(cwd, "scw_mcp", "mod.py"), "w").write("x=1")
 
     monkeypatch.setattr(deploy, "_run_git", fake_run_git)
-    bs = deploy.parse_bundles(f"o/r@{SHA}:pkg")
+    bs = deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}:scw_mcp")
     out = deploy.fetch_bundles(bs, str(tmp_path / "work"))
-    assert out[0]["src"].endswith(os.path.join("bundle-0", "pkg"))
+    assert out[0]["src"].endswith(os.path.join("bundle-0", "scw_mcp"))
     fetch_call = next(c for c in calls if c[0] == "fetch")
     assert SHA in fetch_call and "--depth" in fetch_call
     # kaputter subdir -> fail-fast
-    bs2 = deploy.parse_bundles(f"o/r@{SHA}:missing")
+    bs2 = deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}:missing")
     try:
         deploy.fetch_bundles(bs2, str(tmp_path / "work2"))
     except RuntimeError as e:
@@ -844,7 +844,13 @@ def test_build_zip_merges_bundle_into_root_and_excludes_tooling_dirs(
     (bundle_src / "scw_mcp").mkdir(parents=True)
     (bundle_src / "scw_mcp" / "__init__.py").write_text("v=1")
     bundles = [
-        {"owner": "o", "repo": "r", "sha": SHA, "subdir": None, "src": str(bundle_src)}
+        {
+            "owner": "crage555",
+            "repo": "scaleway-mcp-common",
+            "sha": SHA,
+            "subdir": None,
+            "src": str(bundle_src),
+        }
     ]
     dest = str(tmp_path / "b.zip")
     n = deploy.build_zip({"excludes": []}, dest, bundles)
@@ -862,7 +868,15 @@ def test_build_zip_fails_fast_on_bundle_collision(tmp_path, monkeypatch):
     src = tmp_path / "src"
     src.mkdir()
     (src / "handler.py").write_text("bundle")
-    bundles = [{"owner": "o", "repo": "r", "sha": SHA, "subdir": None, "src": str(src)}]
+    bundles = [
+        {
+            "owner": "crage555",
+            "repo": "scaleway-mcp-common",
+            "sha": SHA,
+            "subdir": None,
+            "src": str(src),
+        }
+    ]
     try:
         deploy.build_zip({"excludes": []}, str(tmp_path / "b.zip"), bundles)
     except RuntimeError as e:
@@ -979,7 +993,7 @@ def test_deploy_validates_bundles_before_any_api_call(monkeypatch):
 def test_deploy_fetches_bundle_and_merges_into_zip(monkeypatch, tmp_path):
     api = _FakeApi()
     _cfg_from_text(monkeypatch, TEST_YML)
-    monkeypatch.setattr(deploy, "BUNDLE_SPEC", f"o/r@{SHA}")
+    monkeypatch.setattr(deploy, "BUNDLE_SPEC", f"crage555/scaleway-mcp-common@{SHA}")
     bundle_src = tmp_path / "b0"
     (bundle_src / "scw_mcp").mkdir(parents=True)
     (bundle_src / "scw_mcp" / "__init__.py").write_text("v=1")
@@ -993,7 +1007,7 @@ def test_deploy_fetches_bundle_and_merges_into_zip(monkeypatch, tmp_path):
     puts = _run_deploy(api)
     names = zipfile.ZipFile(__import__("io").BytesIO(puts[0]["zip_bytes"])).namelist()
     assert "scw_mcp/__init__.py" in names
-    assert f"o/r@{SHA}" in summary.read_text()
+    assert f"crage555/scaleway-mcp-common@{SHA}" in summary.read_text()
 
 
 def test_build_zip_applies_package_patterns_to_bundle_files(tmp_path, monkeypatch):
@@ -1009,7 +1023,15 @@ def test_build_zip_applies_package_patterns_to_bundle_files(tmp_path, monkeypatc
     (src / ".github").mkdir()
     (src / ".github" / "w.yml").write_text("w")
     (src / "pyproject.toml").write_text("p")
-    bundles = [{"owner": "o", "repo": "r", "sha": SHA, "subdir": None, "src": str(src)}]
+    bundles = [
+        {
+            "owner": "crage555",
+            "repo": "scaleway-mcp-common",
+            "sha": SHA,
+            "subdir": None,
+            "src": str(src),
+        }
+    ]
     cfg = {"excludes": ["tests/**", ".github/**", "pyproject.toml"]}
     names = zipfile.ZipFile(
         deploy.build_zip(cfg, str(tmp_path / "b.zip"), bundles)
@@ -1026,11 +1048,11 @@ def test_build_zip_applies_package_patterns_to_bundle_files(tmp_path, monkeypatc
 
 def test_parse_bundles_rejects_path_traversal_subdir():
     for bad in (
-        f"o/r@{SHA}:../..",
-        f"o/r@{SHA}:..",
-        f"o/r@{SHA}:/etc",
-        f"o/r@{SHA}:a/../../b",
-        f"o/r@{SHA}:a\\b",
+        f"crage555/scaleway-mcp-common@{SHA}:../..",
+        f"crage555/scaleway-mcp-common@{SHA}:..",
+        f"crage555/scaleway-mcp-common@{SHA}:/etc",
+        f"crage555/scaleway-mcp-common@{SHA}:a/../../b",
+        f"crage555/scaleway-mcp-common@{SHA}:a\\b",
     ):
         try:
             deploy.parse_bundles(bad)
@@ -1039,5 +1061,11 @@ def test_parse_bundles_rejects_path_traversal_subdir():
         else:
             raise AssertionError(f"sollte ablehnen: {bad}")
     # allowed subdirs stay valid
-    assert deploy.parse_bundles(f"o/r@{SHA}:scw_mcp")[0]["subdir"] == "scw_mcp"
-    assert deploy.parse_bundles(f"o/r@{SHA}:a/b")[0]["subdir"] == "a/b"
+    assert (
+        deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}:scw_mcp")[0]["subdir"]
+        == "scw_mcp"
+    )
+    assert (
+        deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}:a/b")[0]["subdir"]
+        == "a/b"
+    )
