@@ -193,6 +193,7 @@ jobs:
           SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID || secrets.SCW_PROJECT_ID }}
           NS_REGION: ${{ env.NS_REGION }}
           NS_RUNTIME: ${{ env.NS_RUNTIME }}
+          NS_NAME: ${{ env.NS_NAME }}   # issue #45: write probe needs the namespace
         run: python3 ".deploy-tooling/scripts/preflight_sdk.py"
 
       - name: Deploy to Scaleway (Python SDK)

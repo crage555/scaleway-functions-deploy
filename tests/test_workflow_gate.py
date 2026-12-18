@@ -72,6 +72,14 @@ def test_upload_concurrency_is_a_caller_input():
     assert "DEPLOY_UPLOAD_CONCURRENCY: ${{ inputs.upload_concurrency }}" in WORKFLOW
 
 
+def test_readme_documents_required_iam_permissions():
+    # issues #44/#45: generic, public-safe IAM docs + symptom map + preflight scope
+    assert "## Required IAM permissions" in README
+    assert "403" in README and "update_function" in README
+    assert "Preflight OK" in README  # states what preflight proves (incl. write probe)
+    assert "write" in README.lower()
+
+
 def test_public_base_url_is_a_caller_input_and_documented():
     # issue #41: MCP_PUBLIC_BASE_URL from the function domain, opt-out input + README
     assert "set_public_base_url:" in WORKFLOW
