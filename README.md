@@ -147,7 +147,7 @@ In **your** repo you additionally need:
    |---|---|
    | `SCW_ACCESS_KEY` | Access key of the IAM application |
    | `SCW_SECRET_KEY` | Secret key of the IAM application |
-   | `SCW_DEFAULT_PROJECT_ID` | Scaleway project ID (or use `SCW_PROJECT_ID`) |
+   | `SCW_DEFAULT_PROJECT_ID` | Scaleway project ID (only this name — the legacy `SCW_PROJECT_ID` alias was removed; migrate existing consumers) |
    | `SCW_ORGANIZATION_ID` | Optional — Scaleway organization ID |
 
    The region is **not** a secret — it comes from `scwRegion:` in `serverless.yml`
@@ -190,7 +190,7 @@ jobs:
   function: `handler` (required), `privacy`, `httpOption`, `sandbox`,
   `memoryLimit`, `minScale`, `maxScale`, `timeout`, `description`
 - [ ] Secrets set: `SCW_ACCESS_KEY`, `SCW_SECRET_KEY`, `SCW_DEFAULT_PROJECT_ID` (or
-  `SCW_PROJECT_ID`), optional `SCW_ORGANIZATION_ID`; region comes from `scwRegion:`
+  `SCW_DEFAULT_PROJECT_ID`), optional `SCW_ORGANIZATION_ID`; region comes from `scwRegion:`
 - [ ] Key belongs to an IAM **application** with least-privilege scope on the
   namespace — not a user key
 - [ ] Expect **stable endpoint URLs**: functions are matched by name and updated
@@ -215,9 +215,29 @@ needs, in the target region (e.g. `fr-par`), on the **target namespace resource*
   scoped to another namespace → preflight green, then `update_function` fails with
   `403 {"message":"Not authorized"}` while all read calls succeed
 
-Secrets in the caller repo: `SCW_ACCESS_KEY`, `SCW_SECRET_KEY`, `SCW_DEFAULT_PROJECT_ID`
-(or `SCW_PROJECT_ID`), optional `SCW_ORGANIZATION_ID` — the key must belong to an
-**IAM application**, not a user; values are masked in logs. Each additional namespace the
+Exactly **3 secrets** are required in the caller repo — nothing else (`NS_NAME`/
+`NS_REGION`/`NS_RUNTIME` are not secrets; the workflow derives them from
+`serverless.yml` or the workflow inputs):
+
+| Secret (caller repo) | Env var in the job | Why |
+|---|---|---|
+| `SCW_ACCESS_KEY` | `SCW_ACCESS_KEY` | IAM **application** access key — auth for every API call; preflight validates the pair |
+| `SCW_SECRET_KEY` | `SCW_SECRET_KEY` | matching secret key of that application |
+| `SCW_DEFAULT_PROJECT_ID` | `SCW_DEFAULT_PROJECT_ID` | default project of the SDK client — the namespace lives in a project. Only this name is accepted (legacy `SCW_PROJECT_ID` alias removed — migrate) |
+
+The key must belong to an **IAM application**, not a user; values are masked in logs.
+
+On top of the secrets, the permission is **binary**: the application needs write access
+to Functions **on the target namespace resource** (e.g. `FunctionsFullAccess` scoped to
+that namespace) — the preflight write-probe fails fast with 403 if it is missing.
+
+Only in a special setup: `SCW_ORGANIZATION_ID` (→ `SCW_DEFAULT_ORGANIZATION_ID`) is
+needed **only** when the IAM application is organization-scoped; project-scoped keys
+(the common case) work without it. The region is not a secret at all — the workflow
+sets `SCW_DEFAULT_REGION` from `scwRegion:` in serverless.yml (or the `region` input).
+Note: your functions' own runtime env vars/secrets live on the Scaleway **namespace**
+(Console) — the deploy never touches them. The only function-level variable it sets is
+`MCP_PUBLIC_BASE_URL` (see above, opt-out available). Each additional namespace the
 same IAM application should deploy to must be added to the policy resources (or a second
 policy attached). Caller repo: Actions permission "Allow all actions and reusable workflows"
 (this callee repo is public, so no Actions-access sharing is needed).

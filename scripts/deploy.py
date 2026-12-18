@@ -305,8 +305,10 @@ def build_zip(cfg, dest, bundles=None):
                         continue  # patterns gelten fuer Bundle-Dateien ebenso
                     if rel in seen:
                         raise RuntimeError(
-                            f"bundle collision: '{rel}' doppelt "
-                            f"({seen[rel]} vs bundle {b['owner']}/{b['repo']})"
+                            f"bundle collision: '{rel}' is duplicated "
+                            f"({seen[rel]} vs bundle {b['owner']}/{b['repo']}) — "
+                            "scope the bundle to its package subdir via "
+                            "'owner/repo@<sha>:<subdir>' to ship only what the runtime needs"
                         )
                     seen[rel] = f"bundle {b['owner']}/{b['repo']}"
                     z.write(full, rel)
@@ -334,7 +336,9 @@ def build_zip(cfg, dest, bundles=None):
                     continue
                 if rel in seen:
                     raise RuntimeError(
-                        f"bundle collision: '{rel}' already exists in the repo ({seen[rel]})"
+                        f"bundle collision: '{rel}' already exists in the repo ({seen[rel]}) — "
+                        "scope the bundle to its package subdir via "
+                        "'owner/repo@<sha>:<subdir>' to ship only what the runtime needs"
                     )
                 seen[rel] = "repo"
                 z.write(full, rel)

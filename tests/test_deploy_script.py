@@ -866,9 +866,32 @@ def test_build_zip_fails_fast_on_bundle_collision(tmp_path, monkeypatch):
     try:
         deploy.build_zip({"excludes": []}, str(tmp_path / "b.zip"), bundles)
     except RuntimeError as e:
+        # issue #46: the error must point at the :subdir fix
         assert "collision" in str(e) and "handler.py" in str(e)
+        assert ":<subdir>" in str(e)
     else:
-        raise AssertionError("sollte fail-fast bei Kollision")
+        raise AssertionError("should fail fast on collision")
+
+
+def test_build_zip_bundle_vs_bundle_collision_hints_at_subdir(tmp_path, monkeypatch):
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "handler.py").write_text("repo")
+    b1 = tmp_path / "b1"
+    b2 = tmp_path / "b2"
+    b1.mkdir()
+    b2.mkdir()
+    (b1 / "LICENSE").write_text("b1")
+    (b2 / "LICENSE").write_text("b2")
+    bundles = [
+        {"owner": "o", "repo": "r1", "sha": SHA, "subdir": None, "src": str(b1)},
+        {"owner": "o", "repo": "r2", "sha": SHA, "subdir": None, "src": str(b2)},
+    ]
+    try:
+        deploy.build_zip({"excludes": []}, str(tmp_path / "b.zip"), bundles)
+    except RuntimeError as e:
+        assert "collision" in str(e) and "LICENSE" in str(e) and ":<subdir>" in str(e)
+    else:
+        raise AssertionError("should fail fast on bundle-vs-bundle collision")
 
 
 def test_build_zip_hard_excludes_dev_artifacts(tmp_path, monkeypatch):
@@ -943,14 +966,14 @@ def test_example_patterns_are_known_safe_names():
 def test_deploy_validates_bundles_before_any_api_call(monkeypatch):
     api = _FakeApi()
     _cfg_from_text(monkeypatch, TEST_YML)
-    monkeypatch.setattr(deploy, "BUNDLE_SPEC", "o/r@v1.4")  # Tag statt SHA
+    monkeypatch.setattr(deploy, "BUNDLE_SPEC", "o/r@v1.4")  # tag instead of SHA
     try:
         _run_deploy(api)
     except RuntimeError as e:
         assert "invalid bundle" in str(e)
     else:
-        raise AssertionError("sollte vor API-Call fehlschlagen")
-    assert api.calls == []  # kein Scaleway-API-Call passiert
+        raise AssertionError("should fail before any API call")
+    assert api.calls == []  # no Scaleway API call happened
 
 
 def test_deploy_fetches_bundle_and_merges_into_zip(monkeypatch, tmp_path):
