@@ -223,7 +223,7 @@ Exactly **3 secrets** are required in the caller repo — nothing else (`NS_NAME
 |---|---|---|
 | `SCW_ACCESS_KEY` | `SCW_ACCESS_KEY` | IAM **application** access key — auth for every API call; preflight validates the pair |
 | `SCW_SECRET_KEY` | `SCW_SECRET_KEY` | matching secret key of that application |
-| `SCW_DEFAULT_PROJECT_ID` (or `SCW_PROJECT_ID`) | `SCW_DEFAULT_PROJECT_ID` | default project of the SDK client — the namespace lives in a project |
+| `SCW_DEFAULT_PROJECT_ID` | `SCW_DEFAULT_PROJECT_ID` | default project of the SDK client — the namespace lives in a project. Canonical name; the workflow still accepts the legacy alias `SCW_PROJECT_ID` for existing consumers, but new setups should use `SCW_DEFAULT_PROJECT_ID` |
 
 The key must belong to an **IAM application**, not a user; values are masked in logs.
 
