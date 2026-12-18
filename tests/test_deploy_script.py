@@ -91,7 +91,8 @@ def test_build_zip_excludes_patterns(tmp_path):
     cfg = deploy.parse_serverless_yml(
         "service: x\nprovider:\n  name: scaleway\n  runtime: python314\n"
         "  scwRegion: fr-par\npackage:\n  patterns:\n"
-        '    - "!tests/**"\n    - "!scripts/**"\n'
+        '    - "!tests/**"\n    - "!scripts/**"\n    - "!.github/**"\n'
+        '    - "!README.md"\n'
     )
     dest = str(tmp_path / "b.zip")
     n = deploy.build_zip(cfg, dest)
