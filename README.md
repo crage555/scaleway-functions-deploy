@@ -260,6 +260,16 @@ instead — the deploy then verifies write on first create/update). Symptom map:
 Every HTTP call runs with a hard timeout and 4× retry on network errors / HTTP 5xx;
 the whole deploy is retried once after a 60 s pause.
 
+## Public-safety rule (this repo is public)
+
+Never put **private** data into code, docs, tests, issues, commit messages or logs:
+no private namespace names (e.g. `ns-…`), consumer repo names, project/organization
+IDs, access keys, or real domain names. Use generic placeholders in examples
+(`owner/repo@<40-char-commit-sha>`, `shared_pkg/`, `<namespace>`). `build_zip`
+hard-excludes dev artifacts (`.serverless/`, caches, root `LICENSE`/`SECURITY.md`,
+`.pre-commit-config.yaml`) so stale zips can never leak into a function package.
+When in doubt, scrub before pushing — issues #41–#48 were sanitized accordingly.
+
 ## Maintainer notes (reusable-workflow mechanics)
 
 Two GitHub Actions pitfalls are encoded in `.github/workflows/deploy.yml` and
