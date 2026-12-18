@@ -65,8 +65,11 @@ deploy deterministic.
   function-level env var `MCP_PUBLIC_BASE_URL` on create/update, so
   `/.well-known/oauth-protected-resource` works without manual Console entries.
   An existing function-level value is **never overwritten**; namespace env/secrets
-  stay untouched. Opt out with workflow input `set_public_base_url: "0"`
-  (env `DEPLOY_SET_PUBLIC_BASE_URL=0`).
+  stay untouched. A function created in the Console has no domain until its first
+  successful build — in that case the env is set by a follow-up no-op update right
+  after phase 2, so the invariant holds: **set on every successful deploy** (no
+  extra API calls on normal deploys). Opt out with workflow input
+  `set_public_base_url: "0"` (env `DEPLOY_SET_PUBLIC_BASE_URL=0`).
 - Functions are matched **by name** and updated **by ID** → **endpoint URLs stay
   stable** (no accidental re-creation).
 - **Hash-pinned SDK**: `scripts/requirements-deploy.txt` contains the full transitive
