@@ -5,7 +5,7 @@ Actions — **without the serverless framework CLI and without the scw CLI** —
 only the [official Scaleway Python SDK](https://github.com/scaleway/scaleway-sdk-python),
 pinned and **sha256-hash-verified**.
 
-**Current release: `v1.5`** — always pin this tag (or a commit SHA) in `uses:`,
+**Current release: `v1.6.1`** — always pin this tag (or a commit SHA) in `uses:`,
 never a branch. See the repo's [tags](https://github.com/crage555/scaleway-functions-deploy/tags)
 for newer releases.
 
@@ -242,6 +242,7 @@ create/update).
 | `refusing zip upload to unexpected host '…'` | Presigned URL host is not `*.scw.cloud` (tampered API response) | Fail-fast safety check — investigate, do not bypass |
 | `refusing zip upload redirect (HTTP 3xx)` | The presigned PUT was redirected — following it would forward the auth token to another host | Fail-fast safety check — investigate, do not bypass |
 | `not ready after 480s: …` | One or more functions stuck in `creating`/`pending` | The error names each function with its status; check the build logs in the Console |
+| `ERROR: ResolutionImpossible` at the tooling install step | The tooling's SDK lock could not be resolved (issue #68, fixed as of `v1.6.1` — the tooling's CI now blocks unresolvable locks) | Bump your `uses:` pin to the latest release tag — do not try to work around it locally |
 
 ## Required IAM permissions
 
@@ -304,10 +305,21 @@ use `job.workflow_sha` (not `github.action_ref` / `github.workflow_ref`).
 1. Dependabot opens a weekly PR for `scripts/requirements-deploy.txt`
    (`.github/dependabot.yml`, `directory: /scripts`) with regenerated sha256
    hashes — or bump manually.
-2. Review the upstream delta (`scaleway-sdk-python` releases) — the deploy job also
-   emits a warn-only release-drift warning when a newer tag exists.
-3. The `test` check (ruff + pytest) must pass.
-4. Merge, then tag the new release (`v1.1`, `v1.2`, … — `v1` is protected and
+2. **Bump `scaleway` and `scaleway-core` in lockstep** (issue #68): `scaleway`
+   hard-requires the exact matching `scaleway-core` version, and Dependabot
+   bumps them as separate PRs — a lone `scaleway-core` bump makes the lock
+   unresolvable (`ResolutionImpossible`) and breaks every consumer deploy at
+   the install step. Close the lone Dependabot PR; wait for the matching
+   `scaleway` release (both are published together), then bump both lines and
+   regenerate the hashes.
+3. Review the upstream delta (`scaleway-sdk-python` releases) — the deploy job also
+   emits a warn-only release-drift warning when a newer tag exists. Also re-check
+   that the `requests.request` call is unchanged (the timeout patch in
+   `scripts/deploy.py` depends on it).
+4. The `test` check must pass — it now includes two gates added for issue #68:
+   the lockstep test (`scaleway`/`scaleway-core` pins identical) and a
+   `pip install --dry-run --require-hashes` resolve of the deploy lock.
+5. Merge, then tag the new release (`v1.1`, `v1.2`, … — `v1` is protected and
    stays put) and let consumers bump their pin.
 
 ### Maintainer notes (reusable-workflow mechanics)
