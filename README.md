@@ -47,7 +47,7 @@ on:
 
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.5
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.1
     secrets: inherit   # forwards SCW_ACCESS_KEY, SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID (+ optional SCW_ORGANIZATION_ID)
     # all inputs optional — see "Workflow inputs" below:
     # with:
@@ -99,7 +99,7 @@ The region is **not** a secret — it comes from `scwRegion:` in `serverless.yml
 
 Push to `main` — the workflow installs the hash-verified SDK, runs the preflight
 checks, and deploys all functions. Updating the pipeline = bumping the pinned tag
-(e.g. `@v1.4` → `@v1.5`) after reviewing the diff between the tags.
+(e.g. `@v1.6` → `@v1.6.1`) after reviewing the diff between the tags.
 
 ## Workflow inputs
 
@@ -137,7 +137,7 @@ shared [`scw_mcp`](https://github.com/crage555/scaleway-mcp-common) package:
 ```yaml
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.5
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.1
     secrets: inherit
     with:
       bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
@@ -162,7 +162,11 @@ jobs:
 
 ## Consumer checklist
 
-- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.5`) — never `@main`
+- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.6.1`) — never `@main`
+- [ ] Enable Dependabot with `package-ecosystem: github-actions` in your repo —
+  it then opens bump PRs for your `uses:` pin (tag or SHA) whenever a new
+  release is tagged here, so you notice releases by PR instead of by a broken
+  deploy; review the diff between the tags before merging
 - [ ] `serverless.yml` at your repo root (start from `serverless.yml.example`)
 - [ ] Parsed fields: `service`, `provider.name` / `provider.runtime` /
   `provider.scwRegion`, `package.patterns` (double-quoted `"!…"` excludes), and per
