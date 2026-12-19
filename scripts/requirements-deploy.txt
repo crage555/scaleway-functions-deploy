@@ -4,6 +4,10 @@
 # Installed in the deploy job with:
 #   pip install --require-hashes --only-binary=:all: -r scripts/requirements-deploy.txt
 # On version bump: regenerate this file (sha256 of the wheels from the PyPI JSON).
+# LOCKSTEP (issue #68): scaleway hard-requires the exact matching scaleway-core
+# version — never merge a Dependabot PR that bumps only one of the two; wait for
+# the matching scaleway release and bump both lines together. The test suite
+# (lockstep test + pip --dry-run resolve) rejects a broken lock.
 # scaleway==2.15.0: function/v1beta1/api.py + scaleway_core/client.py identical to
 # 2.12.0, api.py only cosmetic (int cast, JSONDecodeError guard) — the
 # requests.request call is unchanged, so the timeout patch in scripts/deploy.py
