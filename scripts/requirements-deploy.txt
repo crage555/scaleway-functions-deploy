@@ -12,9 +12,8 @@
 
 scaleway==2.15.0 \
     --hash=sha256:ee9927560c776ce080ce8029293a22bd6f4775774faeeb5f8c4e4d299d331647
-scaleway-core==2.16.0 \
-    --hash=sha256:0c7af6f8657831b46ae1045fafaff57aa551543ffbca4b30ddf48d01574e3144 \
-    --hash=sha256:b59644a034eadf51c2580dee5b51fa728b3ad0071de76fb6ac0e9057c4e0f6ac
+scaleway-core==2.15.0 \
+    --hash=sha256:693565f6d6b67588ffea32ff4ab0eb161162a57fc9f31515a262963348cc075c
 requests==2.34.2 \
     --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0
 urllib3==2.8.1 \
