@@ -131,16 +131,40 @@ def test_put_zip_accepts_scw_cloud_host(monkeypatch, tmp_path):
         def __exit__(self, *a):
             return False
 
-    def fake_urlopen(req, timeout=None):
+    def fake_open(req, timeout=None):
         sent["url"] = req.full_url
         sent["token"] = req.get_header("X-auth-token")
         return _Resp()
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        deploy, "_upload_opener", lambda: SimpleNamespace(open=fake_open)
+    )
     up = SimpleNamespace(url="https://bucket-xyz.scw.cloud/presigned?sig=1", headers={})
     deploy._put_zip(up, "sk-test", str(z), z.stat().st_size)
     assert sent["url"] == "https://bucket-xyz.scw.cloud/presigned?sig=1"
     assert sent["token"] == "sk-test"
+
+
+def test_put_zip_refuses_redirect():
+    # a 3xx on the presigned PUT must not be followed — urllib would forward
+    # the X-Auth-Token header to whatever host the redirect names
+    handler = deploy._NoRedirectHandler()
+    with pytest.raises(RuntimeError, match="refusing zip upload redirect"):
+        handler.redirect_request(
+            None,
+            None,
+            302,
+            "Found",
+            {},
+            "https://evil.example.com/steal",
+        )
+
+
+def test_upload_opener_has_no_default_redirect_handler():
+    opener = deploy._upload_opener()
+    handlers = [type(h) for h in opener.handlers]
+    assert deploy._NoRedirectHandler in handlers
+    assert urllib.request.HTTPRedirectHandler not in handlers
 
 
 def test_excluded_helper():
