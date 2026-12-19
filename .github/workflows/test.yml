@@ -29,6 +29,12 @@ jobs:
       - name: Install test runner + linter (hash-pinned)
         run: "pip install --require-hashes --only-binary=:all: -r requirements-test.txt"
 
+      # issue #68 gate: the deploy lock must resolve, otherwise every consumer
+      # deploy dies at its install step (scaleway hard-requires the matching
+      # scaleway-core version). --dry-run resolves without installing anything.
+      - name: Verify deploy lock resolves (hash-pinned)
+        run: "pip install --dry-run --require-hashes --only-binary=:all: -r scripts/requirements-deploy.txt"
+
       - name: Lint (ruff, config in ruff.toml)
         run: |
           ruff check scripts tests
