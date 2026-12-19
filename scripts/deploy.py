@@ -66,6 +66,16 @@ ALWAYS_EXCLUDED = [
     ".pre-commit-config.yaml",
     "LICENSE",
     "SECURITY.md",
+    # secret-like files are never runtime files — hard-excluded like the dev
+    # artifacts above, so an accidentally committed .env or key never ships
+    # (function env vars come from the namespace, never from the zip)
+    ".env",
+    ".env.*",
+    "*.env",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
 ]
 BUNDLE_RE = re.compile(
     r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)@([0-9a-fA-F]{40})(?::([A-Za-z0-9_./-]+))?$"

@@ -943,6 +943,28 @@ def test_build_zip_hard_excludes_dev_artifacts(tmp_path, monkeypatch):
     assert names == {"handler.py", "pkg/__init__.py"}, names
 
 
+def test_build_zip_hard_excludes_secret_files(tmp_path, monkeypatch):
+    # an accidentally committed .env / key never ships in the function zip
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "handler.py").write_text("x")
+    for secret in (
+        ".env",
+        ".env.local",
+        "config/settings.env",
+        "server.key",
+        "cert.pem",
+    ):
+        f = tmp_path / secret
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("SECRET=1")
+    (tmp_path / "public.pem.txt").write_text("not a secret")  # suffix not matched
+    dest = os.path.join(tempfile.mkdtemp(), "b.zip")
+    deploy.build_zip({"excludes": []}, dest)
+    with zipfile.ZipFile(dest) as z:
+        names = set(z.namelist())
+    assert names == {"handler.py", "public.pem.txt"}, names
+
+
 def test_example_patterns_are_known_safe_names():
     # serverless.yml.example must stay in sync with the hard-excluded/known set
     import re as _re
