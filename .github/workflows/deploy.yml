@@ -48,7 +48,7 @@ on:
         required: false
         type: string
       bundle:
-        description: "Code bundles merged into the zip root: 'owner/repo@<40-char-sha>[:subdir]', ';'-separated (SHA-pin only, fetched via git before any Scaleway API call)"
+        description: "Code bundles merged into the zip root: 'owner/repo@<40-char-sha>[:subdir]', ';'-separated (SHA-pin only, fetched via git before any Scaleway API call). NOTE: ':subdir' flattens the subdir CONTENTS into the zip root — only for dirs meant to land at root, never for importable packages (root files shadowing stdlib fail the build)"
         required: false
         type: string
       upload_concurrency:

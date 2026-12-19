@@ -273,6 +273,22 @@ def _bundle_summary(bundles):
             f.write(f"- `{b['owner']}/{b['repo']}@{b['sha']}`{sub}\n")
 
 
+def _check_root_shadow(rel, origin):
+    """Fail fast when a zip-root entry shadows a stdlib top-level module (issue #57):
+    a root-level `http.py` (or `http/`) breaks the worker at boot because the
+    function root is on sys.path. Bundle ':subdir' merges the subdir CONTENTS
+    into the zip root — never point it at an importable package."""
+    first = rel.split("/")[0]
+    mod = first[:-3] if first.endswith(".py") else first
+    if mod in sys.stdlib_module_names:
+        raise RuntimeError(
+            f"zip root entry '{rel}' ({origin}) shadows stdlib module '{mod}' — "
+            "the worker would fail to boot. A bundle ':subdir' flattens the subdir "
+            "contents into the zip root; bundle the repo root instead, or move the "
+            "file into a package directory"
+        )
+
+
 def build_zip(cfg, dest, bundles=None):
     """Zip like package.patterns (negations only — everything else is included);
     bundle directories are merged into the zip root, collision -> fail-fast.
@@ -311,6 +327,7 @@ def build_zip(cfg, dest, bundles=None):
                             "'owner/repo@<sha>:<subdir>' to ship only what the runtime needs"
                         )
                     seen[rel] = f"bundle {b['owner']}/{b['repo']}"
+                    _check_root_shadow(rel, f"bundle {b['owner']}/{b['repo']}")
                     z.write(full, rel)
                     n += 1
         for dirpath, dirnames, filenames in os.walk(ROOT):
@@ -341,6 +358,7 @@ def build_zip(cfg, dest, bundles=None):
                         "'owner/repo@<sha>:<subdir>' to ship only what the runtime needs"
                     )
                 seen[rel] = "repo"
+                _check_root_shadow(rel, "repo")
                 z.write(full, rel)
                 n += 1
     return n
