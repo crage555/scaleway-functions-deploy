@@ -144,6 +144,19 @@ def test_requirements_pin_versions_and_hashes():
         assert "--hash=sha256:" in block, name
 
 
+def test_scaleway_and_scaleway_core_pin_move_in_lockstep():
+    # issue #68: dependabot bumped scaleway-core alone; scaleway==2.15.0 hard-
+    # requires scaleway-core==2.15.0, so pip failed with ResolutionImpossible
+    # and every consumer deploy broke at the install step. Both packages are
+    # released in lockstep — identical pinned versions, no exceptions.
+    pins = dict(re.findall(r"^([a-z0-9_-]+)==([0-9.]+)", REQUIREMENTS, re.MULTILINE))
+    assert pins.get("scaleway") == pins.get("scaleway-core"), (
+        f"scaleway=={pins.get('scaleway')} and "
+        f"scaleway-core=={pins.get('scaleway-core')} must be bumped together "
+        "(scaleway hard-requires the matching scaleway-core version)"
+    )
+
+
 def test_workflow_uses_unbuffered_python_and_hard_timeouts():
     assert "python3 -u" in WORKFLOW  # unbuffered logs survive a kill
     assert "timeout -k 10 840" in WORKFLOW  # 14 min hard cap per attempt
