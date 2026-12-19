@@ -493,6 +493,26 @@ def _check_runtime(api, cfg, region):
     _log(f"runtime pre-flight ok: '{runtime}' available in {region}")
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP 3xx on the presigned PUT: urllib follows redirects and
+    would forward the X-Auth-Token header to whatever host the redirect
+    names. The host allowlist above only checks the initial URL — a redirect
+    would bypass it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        host = urllib.parse.urlsplit(newurl).hostname or ""
+        raise RuntimeError(
+            f"refusing zip upload redirect (HTTP {code}) to '{host}' — "
+            "the upload URL is expected to answer directly, and following "
+            "it would forward the X-Auth-Token header to another host"
+        )
+
+
+def _upload_opener():
+    """Opener without redirect-following — seam for the tests."""
+    return urllib.request.build_opener(_NoRedirectHandler())
+
+
 def _put_zip(upload_url, secret_key, zip_path, size):
     """Presigned PUT of the zip — mirrors scw-CLI DeployStepFunctionUpload:
     all uploadURL headers + X-Auth-Token, explicit Content-Length, HTTP 200 expected."""
@@ -512,7 +532,7 @@ def _put_zip(upload_url, secret_key, zip_path, size):
             for v in values:
                 req.add_header(name, v)
         req.add_header("X-Auth-Token", secret_key)
-        with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT_S) as resp:
+        with _upload_opener().open(req, timeout=UPLOAD_TIMEOUT_S) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"Zip upload failed: HTTP {resp.status}")
 
