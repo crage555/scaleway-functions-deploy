@@ -104,7 +104,7 @@ on:
 
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.4.4
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.5
     secrets: inherit   # forwards SCW_ACCESS_KEY, SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID (+ optional SCW_ORGANIZATION_ID)
     # all inputs optional:
     # with:
@@ -166,7 +166,7 @@ Merge additional code into the function zip root — e.g. the shared
 ```yaml
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.4.2
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.5
     secrets: inherit
     with:
       bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
@@ -184,7 +184,7 @@ jobs:
 
 ### Consumer checklist
 
-- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.4.2`) — never `@main`
+- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.5`) — never `@main`
 - [ ] `serverless.yml` at your repo root (start from `serverless.yml.example`)
 - [ ] Parsed fields: `service`, `provider.name` / `provider.runtime` /
   `provider.scwRegion`, `package.patterns` (double-quoted `"!…"` excludes), and per
