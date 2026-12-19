@@ -183,7 +183,10 @@ jobs:
   (passed via `GIT_CONFIG_*`, never in argv or logs).
 - `build_zip` merges each bundle into the zip root and fails fast on a path
   collision with repo files or another bundle.
-- `.deploy-tooling/` and `.bundle-work/` are **always excluded** from the zip.
+- `.deploy-tooling/` and `.bundle-work/` are **always excluded** from the zip —
+  so are secret-like files (`.env`, `.env.*`, `*.env`, `*.pem`, `*.key`, `*.p12`,
+  `*.pfx`): an accidentally committed `.env` or key never ships in the function
+  zip (function env vars come from the namespace, never from the zip).
 - Every bundle is listed with its SHA in the job's step summary.
 
 ### Consumer checklist
