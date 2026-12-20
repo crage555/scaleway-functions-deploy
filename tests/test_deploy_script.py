@@ -1184,3 +1184,52 @@ def test_parse_bundles_rejects_path_traversal_subdir():
         deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}:a/b")[0]["subdir"]
         == "a/b"
     )
+
+
+def test_redact_strips_uuids_by_default(monkeypatch):
+    # issue #74: SDK error messages embed resource UUIDs — failure output must
+    # not leak them unless opted in
+    monkeypatch.delenv("DEPLOY_LOG_DETAILS", raising=False)
+    msg = "unknown resource 11111111-2222-3333-4444-555555555555 in region fr-par"
+    assert deploy._redact(msg) == (
+        "unknown resource <uuid> in region fr-par"
+    )
+    monkeypatch.setenv("DEPLOY_LOG_DETAILS", "1")
+    assert deploy._redact(msg) == msg  # opt-in keeps the raw message
+
+
+def test_main_redacts_failure_and_exits_1(monkeypatch, capsys):
+    # default: no traceback (tracebacks carry SDK messages with UUIDs), a
+    # redacted one-liner instead, exit code 1 for the workflow retry logic
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.delenv("DEPLOY_LOG_DETAILS", raising=False)
+
+    def boom(prune=False):
+        raise RuntimeError(
+            "update failed: resource 11111111-2222-3333-4444-555555555555 not found"
+        )
+
+    monkeypatch.setattr(deploy, "deploy", boom)
+    rc = deploy.main()
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "11111111-2222-3333-4444-555555555555" not in out
+    assert "resource <uuid> not found" in out
+    assert 'log_details: "1"' in out  # hint how to get the full error
+
+
+def test_main_propagates_when_opted_in(monkeypatch):
+    # with DEPLOY_LOG_DETAILS=1 the full exception propagates (debugging)
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.setenv("DEPLOY_LOG_DETAILS", "1")
+
+    def boom(prune=False):
+        raise RuntimeError("resource 11111111-2222-3333-4444-555555555555 gone")
+
+    monkeypatch.setattr(deploy, "deploy", boom)
+    try:
+        deploy.main()
+    except RuntimeError as e:
+        assert "11111111" in str(e)  # raw, unredacted
+    else:
+        raise AssertionError("expected RuntimeError to propagate")
