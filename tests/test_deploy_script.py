@@ -1191,9 +1191,7 @@ def test_redact_strips_uuids_by_default(monkeypatch):
     # not leak them unless opted in
     monkeypatch.delenv("DEPLOY_LOG_DETAILS", raising=False)
     msg = "unknown resource 11111111-2222-3333-4444-555555555555 in region fr-par"
-    assert deploy._redact(msg) == (
-        "unknown resource <uuid> in region fr-par"
-    )
+    assert deploy._redact(msg) == ("unknown resource <uuid> in region fr-par")
     monkeypatch.setenv("DEPLOY_LOG_DETAILS", "1")
     assert deploy._redact(msg) == msg  # opt-in keeps the raw message
 
