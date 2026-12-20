@@ -420,6 +420,40 @@ def test_public_base_url_set_on_update_and_create(monkeypatch):
     ]
 
 
+def test_log_details_suppressed_by_default(monkeypatch, capsys):
+    # issue #72: identifying details (base URLs with the random slug, namespace
+    # ID, function IDs) must NOT land in the log unless explicitly opted in
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.delenv("DEPLOY_SET_PUBLIC_BASE_URL", raising=False)
+    monkeypatch.delenv("DEPLOY_LOG_DETAILS", raising=False)  # default: off
+    existing = [SimpleNamespace(name="fct-a", id="fid-existing")]
+    api = _FakeApi(existing=existing)
+    _run_deploy(api)
+    out = capsys.readouterr().out
+    assert "scw.cloud" not in out  # no public base url with the random slug
+    assert "ns-1" not in out  # no namespace ID
+    assert "fid-existing" not in out and "id-fct-b" not in out  # no function IDs
+    # progress stays visible — the neutral namespace line and per-function names
+    assert "namespace ns-test found (fr-par)" in out
+    assert "update fct-a" in out and "create fct-b" in out
+
+
+def test_log_details_opt_in(monkeypatch, capsys):
+    # DEPLOY_LOG_DETAILS=1 (wired from the log_details workflow input) logs
+    # the base URL and the resource IDs
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.delenv("DEPLOY_SET_PUBLIC_BASE_URL", raising=False)
+    monkeypatch.setenv("DEPLOY_LOG_DETAILS", "1")
+    existing = [SimpleNamespace(name="fct-a", id="fid-existing")]
+    api = _FakeApi(existing=existing)
+    _run_deploy(api)
+    out = capsys.readouterr().out
+    assert "public base url: https://fct-a.functions.fnc.fr-par.scw.cloud" in out
+    assert "namespace ns-test = ns-1 (fr-par)" in out
+    assert "update fct-a (fid-existing)" in out
+    assert "create fct-b (id-fct-b)" in out
+
+
 def test_public_base_url_merge_keeps_existing_value(monkeypatch):
     # an existing function-level value must never be overwritten
     _cfg_from_text(monkeypatch, TEST_YML)

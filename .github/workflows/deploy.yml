@@ -29,6 +29,9 @@
 # Optional input `set_public_base_url`: "1" (default) sets MCP_PUBLIC_BASE_URL
 #   per function from its public domain; "0" disables. Existing function-level
 #   values are never overwritten.
+# Optional input `log_details`: "0" (default) keeps identifying details (public
+#   base URLs with their random slug, namespace/function IDs) out of the run
+#   logs — safe for public consumer repos; "1" logs them (issue #72).
 name: Deploy to Scaleway
 
 # No push trigger on purpose: this tooling repo has no serverless.yml, so a
@@ -59,6 +62,11 @@ on:
         description: "Set MCP_PUBLIC_BASE_URL=https://<function-domain> per function (default '1'; '0' disables). Never overwrites an existing function-level value."
         required: false
         type: string
+      log_details:
+        description: "Opt-in: log identifying details in the deploy log (public base URLs with their random slug, namespace/function IDs). Default '0' — suppressed, safe for public consumer repos (issue #72); '1' shows them."
+        required: false
+        type: string
+        default: "0"
 
 permissions:
   contents: read
@@ -208,6 +216,9 @@ jobs:
           DEPLOY_BUNDLES: ${{ inputs.bundle }}
           DEPLOY_UPLOAD_CONCURRENCY: ${{ inputs.upload_concurrency }}
           DEPLOY_SET_PUBLIC_BASE_URL: ${{ inputs.set_public_base_url }}
+          # issue #72: identifying details (base URLs with random slug, resource
+          # IDs) stay out of the logs unless the consumer opts in via the input
+          DEPLOY_LOG_DETAILS: ${{ inputs.log_details }}
           # SDK preflight step above already verified runtime + auth — skip the
           # duplicate runtime check inside deploy.py
           DEPLOY_PREFLIGHT_DONE: "1"

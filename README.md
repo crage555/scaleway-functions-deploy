@@ -112,6 +112,7 @@ All inputs are optional — defaults come from `serverless.yml`:
 | `bundle` | *(none)* | Extra code merged into the zip root: `owner/repo@<40-char-commit-sha>[:subdir]`, `;`-separated — SHA-pin only, tags/branches are rejected. See [Bundling shared code](#bundling-shared-code) |
 | `upload_concurrency` | `4` | Parallel zip uploads in phase 1, capped at the function count. Default tuned with real consumer deploys — raise it only if your zip is small and runs show headroom |
 | `set_public_base_url` | `1` | `1` sets `MCP_PUBLIC_BASE_URL` per function from its public domain; `0` disables. See [Function-level env vars](#function-level-env-vars-mcp_public_base_url) |
+| `log_details` | `0` | **Opt-in** for identifying details in the deploy log: public base URLs (they carry the random slug, not derivable from your repo), namespace and function IDs. Default `0` = suppressed — safe for public consumer repos (issue #72); `1` logs them |
 
 ## Function-level env vars (`MCP_PUBLIC_BASE_URL`)
 
@@ -128,6 +129,10 @@ every successful deploy:
 - **Opt out** with `set_public_base_url: "0"` (env `DEPLOY_SET_PUBLIC_BASE_URL=0`)
   if your functions do not need it — then the deploy touches no function-level
   env at all.
+- The base URL is never logged by default — it contains the random slug of your
+  namespace/function, which is not derivable from your repo. Opt in with the
+  `log_details` input (`"1"`, env `DEPLOY_LOG_DETAILS=1`) if you want the URLs
+  and resource IDs in the deploy log (issue #72).
 
 ## Bundling shared code
 
@@ -285,6 +290,11 @@ use `job.workflow_sha` (not `github.action_ref` / `github.workflow_ref`).
 
 ## Security notes
 
+- **Log hygiene (issue #72):** identifying details that are not derivable from
+  your repo — public base URLs (random slug), namespace IDs, function IDs —
+  are **never logged by default**, so a public consumer repo's deploy logs leak
+  nothing. Opt in explicitly with the `log_details` input (`"1"`) when you need
+  them for debugging.
 - **Supply chain:** the SDK is installed with `--require-hashes
   --only-binary=:all:` from `scripts/requirements-deploy.txt`; a tampered wheel
   fails the install. `actions/*` are commit-SHA-pinned.

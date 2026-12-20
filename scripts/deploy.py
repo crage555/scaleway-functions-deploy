@@ -114,6 +114,26 @@ def _log(msg):
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
+# issue #72: identifying details — public base URLs (they carry the random
+# namespace/function slug, not derivable from serverless.yml), namespace IDs
+# and function IDs — are logged ONLY on explicit opt-in (DEPLOY_LOG_DETAILS=1,
+# wired from the log_details workflow input). Consumers with a public deploy
+# repo must not leak them into the run logs by default.
+def _details_on():
+    return (os.environ.get("DEPLOY_LOG_DETAILS") or "0") == "1"
+
+
+def _log_detail(msg):
+    """Detail line (URLs with random slugs, resource IDs) — only when opted in."""
+    if _details_on():
+        _log(msg)
+
+
+def _fid_suf(fid):
+    """Function-ID suffix for log lines — empty unless DEPLOY_LOG_DETAILS=1."""
+    return f" ({fid})" if _details_on() else ""
+
+
 def parse_serverless_yml(text):
     """Minimal parser for our serverless.yml (service/provider/package.patterns/functions)."""
     out = {
@@ -580,7 +600,8 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
             if status not in TRANSIENT_STATUSES:
                 if status == "error":
                     raise RuntimeError(
-                        f"Function {name} ({fid}) is in status 'error' after deploy"
+                        f"Function {name}{_fid_suf(fid)} is in status 'error'"
+                        " after deploy"
                     )
                 _log(f"deployed {name} (status={status})")
                 del pending[name]
@@ -623,7 +644,10 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
     if ns_match is None:
         raise RuntimeError(f"Namespace {ns_name} not found (region {region}).")
     ns_id = ns_match.id
-    _log(f"namespace {ns_name} = {ns_id} ({region})")
+    if _details_on():
+        _log(f"namespace {ns_name} = {ns_id} ({region})")
+    else:
+        _log(f"namespace {ns_name} found ({region})")
 
     # Build the zip outside the repo root (otherwise os.walk picks up the file being created)
     fd, zip_path = tempfile.mkstemp(suffix=".zip", prefix="deploy-bundle-")
@@ -678,7 +702,7 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
             env = dict(getattr(cur, "environment_variables", None) or {})
             url = f"https://{domain}"
             env.setdefault("MCP_PUBLIC_BASE_URL", url)
-            _log(f"public base url: {url}")
+            _log_detail(f"public base url: {url}")
             return env
 
         def _deploy_one(name, fn):
@@ -698,7 +722,7 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                         )
                         skipped_base_url.add(name)
                 call_api(api.update_function, function_id=fid, region=region, **attrs)
-                _log(f"update {name} ({fid})")
+                _log(f"update {name}{_fid_suf(fid)}")
             else:
                 created = call_api(
                     api.create_function,
@@ -711,7 +735,7 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                 by_name[name] = fid
                 domain = getattr(created, "domain_name", None)
                 domain_by_name[name] = domain
-                _log(f"create {name} ({fid})")
+                _log(f"create {name}{_fid_suf(fid)}")
                 if set_base_url:
                     if domain:
                         # domain is only known after create -> set env via update
@@ -721,7 +745,7 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                         call_api(
                             api.update_function, function_id=fid, region=region, **attrs
                         )
-                        _log(f"public base url: https://{domain}")
+                        _log_detail(f"public base url: https://{domain}")
                     else:
                         _log(
                             f"public base url unavailable for {name} (no domain yet)"
@@ -772,13 +796,13 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                         region=region,
                         environment_variables=env,
                     )
-                _log(f"public base url set after build: {url}")
+                _log_detail(f"public base url set after build: {url}")
 
         if prune:
             for name, fid in by_name.items():
                 if name not in cfg["functions"]:
                     call_api(api.delete_function, function_id=fid, region=region)
-                    _log(f"pruned {name} ({fid})")
+                    _log(f"pruned {name}{_fid_suf(fid)}")
     finally:
         os.unlink(zip_path)
 
