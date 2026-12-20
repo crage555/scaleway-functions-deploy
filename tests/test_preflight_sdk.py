@@ -140,3 +140,13 @@ def test_write_probe_other_error_fails(monkeypatch, capsys):
     _fake_sdk(monkeypatch, write_status=500)
     assert _load().main() == 1
     assert "write probe failed" in capsys.readouterr().out
+
+
+def test_preflight_redact_strips_uuids_by_default(monkeypatch):
+    # issue #74: SDK preflight error output must not leak resource UUIDs
+    mod = _load()
+    monkeypatch.delenv("DEPLOY_LOG_DETAILS", raising=False)
+    msg = "unknown resource 11111111-2222-3333-4444-555555555555"
+    assert mod._redact(msg) == "unknown resource <uuid>"
+    monkeypatch.setenv("DEPLOY_LOG_DETAILS", "1")
+    assert mod._redact(msg) == msg

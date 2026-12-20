@@ -134,6 +134,21 @@ def _fid_suf(fid):
     return f" ({fid})" if _details_on() else ""
 
 
+# issue #74: SDK error messages typically embed resource UUIDs ("unknown
+# resource <uuid>") — strip them in the default failure output, since failed
+# deploy logs are exactly the ones people share publicly when asking for help.
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+
+
+def _redact(msg):
+    """Resource UUIDs -> '<uuid>' — unless DEPLOY_LOG_DETAILS=1."""
+    if _details_on():
+        return msg
+    return _UUID_RE.sub("<uuid>", msg)
+
+
 def parse_serverless_yml(text):
     """Minimal parser for our serverless.yml (service/provider/package.patterns/functions)."""
     out = {
@@ -807,7 +822,24 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
         os.unlink(zip_path)
 
 
-if __name__ == "__main__":
+def main():
     _log(f"deploy.py start (python {sys.version.split()[0]})")
-    deploy(prune="--prune" in sys.argv)
+    try:
+        deploy(prune="--prune" in sys.argv)
+    except Exception as exc:
+        # issue #74: failure output must not leak resource UUIDs (SDK errors
+        # embed them) unless opted in — with log_details the full traceback
+        # propagates, otherwise a redacted one-liner with an opt-in hint
+        if _details_on():
+            raise
+        _log(
+            f"deploy failed: {type(exc).__name__}: {_redact(str(exc))} "
+            '(rerun with log_details: "1" / DEPLOY_LOG_DETAILS=1 for details)'
+        )
+        return 1
     _log("deploy.py done")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

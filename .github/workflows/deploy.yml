@@ -182,12 +182,20 @@ jobs:
           echo "Key + project ($NS_REGION): HTTP $code"
           if [ "$code" != "200" ]; then
             echo "::error::SCW_SECRET_KEY or project id invalid (HTTP $code). Key must belong to an IAM application, not a user."
-            head -c 300 /tmp/scw_ns.json || true
+            # issue #74: never print the API error body — it may carry project/resource
+            # details; the HTTP code above is the actionable signal
             exit 1
           fi
           if ! jq -e --arg n "$NS_NAME" '.namespaces[]? | select(.name==$n)' /tmp/scw_ns.json >/dev/null; then
             echo "::error::namespace $NS_NAME not visible in $NS_REGION for this project (check IAM scope; name comes from serverless.yml service:)"
-            jq -r '.namespaces[]?.name' /tmp/scw_ns.json | head -10 || true
+            # issue #74: the other namespace names of the project are infrastructure
+            # inventory — only listed on explicit opt-in, otherwise just the count
+            COUNT=$(jq '.namespaces | length' /tmp/scw_ns.json 2>/dev/null || echo 0)
+            if [ "${{ inputs.log_details }}" = "1" ]; then
+              jq -r '.namespaces[]?.name' /tmp/scw_ns.json | head -10
+            else
+              echo "$COUNT namespace(s) visible in this project — check service: in serverless.yml; rerun with log_details: \"1\" to list them"
+            fi
             exit 1
           fi
           echo "Preflight OK: key valid, namespace $NS_NAME visible in $NS_REGION."
@@ -203,6 +211,8 @@ jobs:
           NS_REGION: ${{ env.NS_REGION }}
           NS_RUNTIME: ${{ env.NS_RUNTIME }}
           NS_NAME: ${{ env.NS_NAME }}   # issue #45: write probe needs the namespace
+          # issue #74: preflight failure output is redacted unless opted in
+          DEPLOY_LOG_DETAILS: ${{ inputs.log_details }}
         run: python3 ".deploy-tooling/scripts/preflight_sdk.py"
 
       - name: Deploy to Scaleway (Python SDK)

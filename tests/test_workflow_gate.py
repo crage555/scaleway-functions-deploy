@@ -222,3 +222,19 @@ def test_log_details_input_defaults_off_and_wired_to_env():
     src = open(os.path.join(_ROOT, "scripts/deploy.py"), encoding="utf-8").read()
     assert "DEPLOY_LOG_DETAILS" in src
     assert "_log_detail(" in src and "_details_on()" in src
+
+
+def test_preflight_failure_output_is_leak_free():
+    # issue #74: failure paths must not leak identifying details by default
+    # 1. no API error body dump in the bash preflight
+    assert "head -c 300 /tmp/scw_ns.json" not in WORKFLOW
+    # 2. the namespace name list is gated behind the log_details opt-in
+    bash_step = WORKFLOW.split("- name: Preflight\n", 1)[1]
+    assert "${{ inputs.log_details }}" in bash_step
+    assert "namespace(s) visible in this project" in bash_step
+    # 3. the SDK preflight also receives the opt-in env for its redaction
+    sdk_preflight = WORKFLOW.split("- name: Preflight — SDK auth probe", 1)[1]
+    assert "DEPLOY_LOG_DETAILS: ${{ inputs.log_details }}" in sdk_preflight
+    # 4. deploy.py redacts UUIDs in failure output unless opted in
+    src = open(os.path.join(_ROOT, "scripts/deploy.py"), encoding="utf-8").read()
+    assert "_redact(" in src and "deploy failed:" in src

@@ -290,11 +290,14 @@ use `job.workflow_sha` (not `github.action_ref` / `github.workflow_ref`).
 
 ## Security notes
 
-- **Log hygiene (issue #72):** identifying details that are not derivable from
-  your repo — public base URLs (random slug), namespace IDs, function IDs —
-  are **never logged by default**, so a public consumer repo's deploy logs leak
-  nothing. Opt in explicitly with the `log_details` input (`"1"`) when you need
-  them for debugging.
+- **Log hygiene (issues #72 + #74):** identifying details that are not
+  derivable from your repo — public base URLs (random slug), namespace IDs,
+  function IDs — are **never logged by default**, on the happy path *and* on
+  failure paths (no API error body dump, no project namespace inventory on a
+  name mismatch, SDK error messages with resource UUIDs are redacted to
+  `<uuid>`). Failed deploy logs are the ones most likely to be shared publicly
+  when asking for help — they leak nothing. Opt in explicitly with the
+  `log_details` input (`"1"`) when you need the full details for debugging.
 - **Supply chain:** the SDK is installed with `--require-hashes
   --only-binary=:all:` from `scripts/requirements-deploy.txt`; a tampered wheel
   fails the install. `actions/*` are commit-SHA-pinned.

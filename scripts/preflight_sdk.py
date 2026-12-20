@@ -8,10 +8,24 @@ so the test suite can import this module without the SDK installed.
 """
 
 import os
+import re
 import socket
 import sys
 
 socket.setdefaulttimeout(30)  # the SDK calls requests without a timeout
+
+# issue #74: SDK error messages can embed resource UUIDs; the failure output
+# is exactly what consumers share when asking for help — strip them by default.
+# Opt-in (mirrors deploy.py): DEPLOY_LOG_DETAILS=1 keeps the raw message.
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+
+
+def _redact(msg):
+    if (os.environ.get("DEPLOY_LOG_DETAILS") or "0") == "1":
+        return msg
+    return _UUID_RE.sub("<uuid>", msg)
 
 
 def main():
@@ -47,7 +61,9 @@ def main():
                 "the key must belong to an IAM application, not a user; check IAM scope"
             )
         else:
-            print(f"::error::SDK preflight call failed: {type(e).__name__}: {e}")
+            print(
+                f"::error::SDK preflight call failed: {type(e).__name__}: {_redact(str(e))}"
+            )
         return 1
     names = sorted(str(getattr(r, "name", "")) for r in runtimes.runtimes)
     if runtime not in names:
@@ -84,7 +100,9 @@ def main():
                         "scoped to this namespace resource"
                     )
                     return 1
-                print(f"::error::SDK write probe failed: {type(e).__name__}: {e}")
+                print(
+                    f"::error::SDK write probe failed: {type(e).__name__}: {_redact(str(e))}"
+                )
                 return 1
             print(
                 f"write probe OK on '{first.name}' (no-op update_function, redeploy=false)"
