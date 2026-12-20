@@ -5,7 +5,7 @@ Actions — **without the serverless framework CLI and without the scw CLI** —
 only the [official Scaleway Python SDK](https://github.com/scaleway/scaleway-sdk-python),
 pinned and **sha256-hash-verified**.
 
-**Current release: `v1.6.1`** — always pin this tag (or a commit SHA) in `uses:`,
+**Current release: `v1.6.3`** — always pin this tag (or a commit SHA) in `uses:`,
 never a branch. See the repo's [tags](https://github.com/crage555/scaleway-functions-deploy/tags)
 for newer releases.
 
@@ -47,7 +47,7 @@ on:
 
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.1
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.3
     secrets: inherit   # forwards SCW_ACCESS_KEY, SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID (+ optional SCW_ORGANIZATION_ID)
     # all inputs optional — see "Workflow inputs" below:
     # with:
@@ -99,7 +99,7 @@ The region is **not** a secret — it comes from `scwRegion:` in `serverless.yml
 
 Push to `main` — the workflow installs the hash-verified SDK, runs the preflight
 checks, and deploys all functions. Updating the pipeline = bumping the pinned tag
-(e.g. `@v1.6` → `@v1.6.1`) after reviewing the diff between the tags.
+(e.g. `@v1.6.2` → `@v1.6.3`) after reviewing the diff between the tags.
 
 ## Workflow inputs
 
@@ -142,7 +142,7 @@ shared [`scw_mcp`](https://github.com/crage555/scaleway-mcp-common) package:
 ```yaml
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.1
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.3
     secrets: inherit
     with:
       bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
@@ -167,7 +167,7 @@ jobs:
 
 ## Consumer checklist
 
-- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.6.1`) — never `@main`
+- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.6.3`) — never `@main`
 - [ ] Enable Dependabot with `package-ecosystem: github-actions` in your repo —
   it then opens bump PRs for your `uses:` pin (tag or SHA) whenever a new
   release is tagged here, so you notice releases by PR instead of by a broken
