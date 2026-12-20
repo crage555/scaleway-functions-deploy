@@ -207,3 +207,18 @@ def test_deploy_script_validates_bundle_spec_before_api(monkey=None):
     )
     assert '".deploy-tooling/**"' in src and '".bundle-work/**"' in src
     assert "GITHUB_STEP_SUMMARY" in src  # Step-Summary pro Bundle
+
+
+def test_log_details_input_defaults_off_and_wired_to_env():
+    # issue #72: identifying details (base URLs with the random slug, resource
+    # IDs) are opt-in ONLY — the workflow input must default to "0" and be
+    # forwarded to deploy.py as DEPLOY_LOG_DETAILS
+    assert "log_details:" in WORKFLOW
+    input_block = WORKFLOW.split("log_details:", 1)[1].split("permissions:", 1)[0]
+    assert 'default: "0"' in input_block  # default: suppressed
+    deploy_step = WORKFLOW.split("- name: Deploy to Scaleway (Python SDK)", 1)[1]
+    assert "DEPLOY_LOG_DETAILS: ${{ inputs.log_details }}" in deploy_step
+    # no identifying detail is logged without the opt-in
+    src = open(os.path.join(_ROOT, "scripts/deploy.py"), encoding="utf-8").read()
+    assert "DEPLOY_LOG_DETAILS" in src
+    assert "_log_detail(" in src and "_details_on()" in src
