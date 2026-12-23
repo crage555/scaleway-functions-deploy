@@ -5,7 +5,7 @@
 # Usage (in the CALLER repo — always pin a release tag or commit SHA, never @main):
 #        jobs:
 #          deploy:
-#            uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.3
+#            uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.4
 #            secrets:
 #              SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
 #              SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
