@@ -238,3 +238,35 @@ def test_preflight_failure_output_is_leak_free():
     # 4. deploy.py redacts UUIDs in failure output unless opted in
     src = open(os.path.join(_ROOT, "scripts/deploy.py"), encoding="utf-8").read()
     assert "_redact(" in src and "deploy failed:" in src
+
+
+def test_secret_contract_declared():
+    # workflow_call.secrets: callers can only pass an explicit secret map if the
+    # contract is declared here (scaleway-billing-mcp#21 hit a startup_failure
+    # without it). `secrets: inherit` keeps working regardless.
+    import yaml
+
+    wf = yaml.safe_load(WORKFLOW)
+    trigger = wf.get("on") or wf.get(True)  # yaml parses bare `on` as True
+    secrets = trigger["workflow_call"]["secrets"]
+    assert secrets["SCW_ACCESS_KEY"]["required"] is True
+    assert secrets["SCW_SECRET_KEY"]["required"] is True
+    assert secrets["SCW_DEFAULT_PROJECT_ID"]["required"] is True
+    assert secrets["SCW_ORGANIZATION_ID"]["required"] is False
+    # the optional org ID is needed by the SDK client for org-scoped keys,
+    # not by the drift annotation — the description must not mislead
+    assert "organization-scoped" in secrets["SCW_ORGANIZATION_ID"]["description"]
+
+
+def test_deploy_environment_input_wired_to_job():
+    # issue scaleway-billing-mcp#21: environment: must live in the CALLED
+    # workflow (a caller cannot inject it) — default "deploy", auto-created on
+    # first use; protection rules are a consumer-side settings change
+    import yaml
+
+    wf = yaml.safe_load(WORKFLOW)
+    trigger = wf.get("on") or wf.get(True)
+    inputs = trigger["workflow_call"]["inputs"]
+    assert inputs["deploy_environment"]["default"] == "deploy"
+    assert inputs["deploy_environment"]["required"] is False
+    assert wf["jobs"]["deploy"]["environment"] == "${{ inputs.deploy_environment }}"
