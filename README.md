@@ -50,7 +50,8 @@ jobs:
     uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.3
     # Recommended: the explicit contract (declared in workflow_call.secrets) —
     # the deploy gets exactly what it needs, never a blank check over every
-    # repo secret. `secrets: inherit` keeps working, but forwards everything.
+    # repo secret. `secrets: inherit` still works, but we advise against it
+    # (see "Secrets" below).
     secrets:
       SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
       SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
@@ -101,9 +102,14 @@ Serverless Functions:
 | `SCW_ORGANIZATION_ID` | only for organization-scoped IAM keys | Scaleway organization ID; project-scoped keys (the common case) work without it |
 
 The contract is declared in the workflow's `workflow_call.secrets` block, so
-callers can pass the secrets explicitly (recommended, see
-[Quickstart](#quickstart)). `secrets: inherit` keeps working — it forwards
-everything, which is more than the deploy needs.
+callers can pass the secrets explicitly — **the recommended form** (see
+[Quickstart](#quickstart)).
+
+**`secrets: inherit` still works, but we advise against it:** it forwards
+*every* repo secret to the pinned tooling revision — far more than the deploy
+needs, and future secrets you add later would flow automatically without
+re-consent. The explicit map keeps the exposure to exactly the three (plus
+optional organization) secrets above.
 
 The region is **not** a secret — it comes from `scwRegion:` in `serverless.yml`
 (or the `region` workflow input).
@@ -155,7 +161,10 @@ shared [`scw_mcp`](https://github.com/crage555/scaleway-mcp-common) package:
 jobs:
   deploy:
     uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.3
-    secrets: inherit
+    secrets:
+      SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+      SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
     with:
       bundle: "crage555/scaleway-mcp-common@<40-char-commit-sha>"
 ```
