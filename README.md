@@ -48,7 +48,13 @@ on:
 jobs:
   deploy:
     uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.3
-    secrets: inherit   # forwards SCW_ACCESS_KEY, SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID (+ optional SCW_ORGANIZATION_ID)
+    # Recommended: the explicit contract (declared in workflow_call.secrets) —
+    # the deploy gets exactly what it needs, never a blank check over every
+    # repo secret. `secrets: inherit` keeps working, but forwards everything.
+    secrets:
+      SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+      SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
     # all inputs optional — see "Workflow inputs" below:
     # with:
     #   bundle: "owner/repo@<40-char-commit-sha>[:subdir]"  # merged into the zip root
@@ -94,6 +100,11 @@ Serverless Functions:
 | `SCW_DEFAULT_PROJECT_ID` | yes | Scaleway project ID (only this name — the legacy `SCW_PROJECT_ID` alias was removed; migrate existing consumers) |
 | `SCW_ORGANIZATION_ID` | only for organization-scoped IAM keys | Scaleway organization ID; project-scoped keys (the common case) work without it |
 
+The contract is declared in the workflow's `workflow_call.secrets` block, so
+callers can pass the secrets explicitly (recommended, see
+[Quickstart](#quickstart)). `secrets: inherit` keeps working — it forwards
+everything, which is more than the deploy needs.
+
 The region is **not** a secret — it comes from `scwRegion:` in `serverless.yml`
 (or the `region` workflow input).
 
@@ -113,6 +124,7 @@ All inputs are optional — defaults come from `serverless.yml`:
 | `upload_concurrency` | `4` | Parallel zip uploads in phase 1, capped at the function count. Default tuned with real consumer deploys — raise it only if your zip is small and runs show headroom |
 | `set_public_base_url` | `1` | `1` sets `MCP_PUBLIC_BASE_URL` per function from its public domain; `0` disables. See [Function-level env vars](#function-level-env-vars-mcp_public_base_url) |
 | `log_details` | `0` | **Opt-in** for identifying details in the deploy log: public base URLs (they carry the random slug, not derivable from your repo), namespace and function IDs. Default `0` = suppressed — safe for public consumer repos (issue #72); `1` logs them |
+| `deploy_environment` | `deploy` | GitHub environment for the deploy job. Auto-created on first use; add protection rules in your repo settings (Settings → Environments → `deploy`): branch restriction to `main`, later required reviewers. Also gives deployment history in your repo's Environments view. `environment:` must live in the called workflow — that is why this is an input. Note: if your repo already has an environment named `deploy` with protection rules, the deploy goes through that gate — usually exactly what you want |
 
 ## Function-level env vars (`MCP_PUBLIC_BASE_URL`)
 

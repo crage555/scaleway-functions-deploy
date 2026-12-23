@@ -5,15 +5,26 @@
 # Usage (in the CALLER repo — always pin a release tag or commit SHA, never @main):
 #        jobs:
 #          deploy:
-#            uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.5
-#            secrets: inherit
+#            uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.3
+#            secrets:
+#              SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+#              SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+#              SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
+#            # `secrets: inherit` keeps working (forwards every repo secret), but
+#            # the explicit map above is the recommended least-exposure form
+#            # since the secret contract is declared (workflow_call.secrets below).
 # The workflow checks out this tooling repo at that pinned ref (job.workflow_sha)
 # and runs its scripts against YOUR checkout — your serverless.yml drives the
 # deploy, your secrets are used.
 #
-# Required repository secrets (in the CALLER repo): SCW_ACCESS_KEY, SCW_SECRET_KEY,
-# SCW_DEFAULT_PROJECT_ID; optional: SCW_ORGANIZATION_ID.
-# (the legacy SCW_PROJECT_ID alias was removed — migrate to SCW_DEFAULT_PROJECT_ID)
+# Declared secret contract (workflow_call.secrets): SCW_ACCESS_KEY,
+# SCW_SECRET_KEY, SCW_DEFAULT_PROJECT_ID (required), SCW_ORGANIZATION_ID
+# (optional — needed by the SDK client for organization-scoped IAM keys;
+# the legacy SCW_PROJECT_ID alias was removed — migrate to
+# SCW_DEFAULT_PROJECT_ID).
+# Optional input `deploy_environment` (default "deploy"): GitHub environment
+# for the deploy job. Auto-created on first use; consumers add protection rules
+# (branch restriction, required reviewers) in their repo settings as needed.
 # Region comes from scwRegion: in serverless.yml (or the workflow inputs).
 # Function secrets live on the Scaleway namespace, never in the repo.
 #
@@ -67,6 +78,24 @@ on:
         required: false
         type: string
         default: "0"
+      deploy_environment:
+        description: "GitHub environment for the deploy job (default 'deploy'). Auto-created on first use; consumers add protection rules (branch restriction, required reviewers) in their repo settings as needed."
+        required: false
+        type: string
+        default: deploy
+    secrets:
+      SCW_ACCESS_KEY:
+        description: "Scaleway access key of the IAM application (caller repo secret)"
+        required: true
+      SCW_SECRET_KEY:
+        description: "Scaleway secret key of the IAM application (caller repo secret)"
+        required: true
+      SCW_DEFAULT_PROJECT_ID:
+        description: "Scaleway project ID the namespace lives in (caller repo secret)"
+        required: true
+      SCW_ORGANIZATION_ID:
+        description: "Optional — needed by the SDK client when the IAM application is organization-scoped; project-scoped keys (the common case) work without it (caller repo secret)"
+        required: false
 
 permissions:
   contents: read
@@ -82,6 +111,12 @@ jobs:
     # `if` (the workflow would fail to compile -> 0-job runs in every
     # consumer), so the no-serverless.yml guard lives in the first step.
     if: github.event_name != 'pull_request'
+    # Deployment environment (input, default "deploy"): auto-created on first
+    # use; consumers add protection rules (branch restriction to main, required
+    # reviewers) in their repo settings as needed. Also gives deployment
+    # history in the caller repo's UI. `environment:` must live in the called
+    # workflow — a caller cannot inject it.
+    environment: ${{ inputs.deploy_environment }}
     runs-on: ubuntu-latest
     timeout-minutes: 35   # backstop; each attempt is hard-capped at 14 min
     steps:
