@@ -244,29 +244,45 @@ def test_secret_contract_declared():
     # workflow_call.secrets: callers can only pass an explicit secret map if the
     # contract is declared here (scaleway-billing-mcp#21 hit a startup_failure
     # without it). `secrets: inherit` keeps working regardless.
-    import yaml
+    # (stdlib-only on purpose: PyYAML is not part of the pinned test runner)
+    import re
 
-    wf = yaml.safe_load(WORKFLOW)
-    trigger = wf.get("on") or wf.get(True)  # yaml parses bare `on` as True
-    secrets = trigger["workflow_call"]["secrets"]
-    assert secrets["SCW_ACCESS_KEY"]["required"] is True
-    assert secrets["SCW_SECRET_KEY"]["required"] is True
-    assert secrets["SCW_DEFAULT_PROJECT_ID"]["required"] is True
-    assert secrets["SCW_ORGANIZATION_ID"]["required"] is False
+    secrets_block = re.search(
+        r"^    secrets:\n(.*?)(?=^permissions:)", WORKFLOW, re.MULTILINE | re.DOTALL
+    )
+    assert secrets_block, "workflow_call.secrets block missing"
+    block = secrets_block.group(1)
+    for secret in ("SCW_ACCESS_KEY", "SCW_SECRET_KEY", "SCW_DEFAULT_PROJECT_ID"):
+        entry = re.search(
+            rf"^      {secret}:\n(.*?)(?=^      \S|^    \S|\Z)",
+            block,
+            re.MULTILINE | re.DOTALL,
+        )
+        assert entry, secret
+        assert "required: true" in entry.group(1), secret
+    org = re.search(
+        r"^      SCW_ORGANIZATION_ID:\n(.*?)(?=^      \S|^    \S|\Z)",
+        block,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert org and "required: false" in org.group(1)
     # the optional org ID is needed by the SDK client for org-scoped keys,
     # not by the drift annotation — the description must not mislead
-    assert "organization-scoped" in secrets["SCW_ORGANIZATION_ID"]["description"]
+    assert "organization-scoped" in org.group(1)
 
 
 def test_deploy_environment_input_wired_to_job():
     # issue scaleway-billing-mcp#21: environment: must live in the CALLED
     # workflow (a caller cannot inject it) — default "deploy", auto-created on
     # first use; protection rules are a consumer-side settings change
-    import yaml
+    import re
 
-    wf = yaml.safe_load(WORKFLOW)
-    trigger = wf.get("on") or wf.get(True)
-    inputs = trigger["workflow_call"]["inputs"]
-    assert inputs["deploy_environment"]["default"] == "deploy"
-    assert inputs["deploy_environment"]["required"] is False
-    assert wf["jobs"]["deploy"]["environment"] == "${{ inputs.deploy_environment }}"
+    m = re.search(
+        r"^      deploy_environment:\n(.*?)(?=^    secrets:)",
+        WORKFLOW,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert m, "deploy_environment input missing"
+    assert "default: deploy" in m.group(1)
+    assert "required: false" in m.group(1)
+    assert "environment: ${{ inputs.deploy_environment }}" in WORKFLOW
