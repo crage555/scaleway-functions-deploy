@@ -1231,3 +1231,92 @@ def test_main_propagates_when_opted_in(monkeypatch):
         assert "11111111" in str(e)  # raw, unredacted
     else:
         raise AssertionError("expected RuntimeError to propagate")
+
+
+TEST_YML_WITH_ENV = (
+    "service: ns-test\n"
+    "provider:\n"
+    "  name: scaleway\n"
+    "  runtime: python314\n"
+    "  scwRegion: fr-par\n"
+    "  env:\n"
+    "    SHARED: from-provider\n"
+    "package:\n"
+    "  patterns:\n"
+    '    - "!scripts/**"\n'
+    "functions:\n"
+    "  fct-a:\n"
+    "    handler: a/handler.handle\n"
+    "    env:\n"
+    "      VAR: from-function\n"
+    "    privacy: private\n"
+    "  fct-b:\n"
+    "    handler: b/handler.handle\n"
+)
+
+
+def test_parse_flags_env_blocks_as_ignored():
+    # issue #81: provider.env and function-level env: are NOT applied by this
+    # deploy — the parser must flag them so deploy() can warn (no silent drop)
+    cfg = deploy.parse_serverless_yml(TEST_YML_WITH_ENV)
+    assert cfg["env_ignored"] == ["provider", "fct-a"]
+
+
+def test_deploy_warns_on_ignored_env_blocks(monkeypatch, capsys):
+    _cfg_from_text(monkeypatch, TEST_YML_WITH_ENV)
+    api = _FakeApi()
+    _run_deploy(api)
+    out = capsys.readouterr().out
+    assert "::warning::serverless.yml: env: block in 'provider' is IGNORED" in out
+    assert "::warning::serverless.yml: env: block in 'fct-a' is IGNORED" in out
+
+
+def test_deploy_no_env_warning_without_env_blocks(monkeypatch, capsys):
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi()
+    _run_deploy(api)
+    out = capsys.readouterr().out
+    assert "env: block" not in out
+
+
+def test_runtime_eol_status_warns_but_deploys(monkeypatch, capsys):
+    # issue #81: an EOL runtime deploys but gets a warn-only annotation
+    # (like the official plugin's RUNTIME_STATUS_EOL handling)
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi()
+    orig = api.list_function_runtimes
+
+    def runtimes_with_status(**kw):
+        resp = orig(**kw)
+        resp.runtimes = [
+            type(r)(name=r.name, status="eol", status_message="python314 is EOL")
+            if r.name == "python314"
+            else r
+            for r in resp.runtimes
+        ]
+        return resp
+
+    api.list_function_runtimes = runtimes_with_status
+    _run_deploy(api)
+    out = capsys.readouterr().out
+    assert "::warning::runtime 'python314' has status 'eol'" in out
+    assert "::warning::runtime 'python314': python314 is EOL" in out
+
+
+def test_runtime_message_after_build_is_surfaced(monkeypatch, capsys):
+    # issue #81: the API's runtime_message (EOL notices etc.) is surfaced after
+    # the build — like the plugin's printFunctionInformationAfterDeployment
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi()
+    orig = api.get_function
+
+    def get_with_runtime_message(**kw):
+        fn = orig(**kw)
+        return SimpleNamespace(
+            **vars(fn), runtime_message="python314 EOL: migrate soon"
+        )
+
+    api.get_function = get_with_runtime_message
+    _run_deploy(api)
+    out = capsys.readouterr().out
+    assert "::warning::runtime message for fct-a: python314 EOL" in out

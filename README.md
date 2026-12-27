@@ -198,6 +198,10 @@ jobs:
   `provider.scwRegion`, `package.patterns` (double-quoted `"!…"` excludes), and per
   function: `handler` (required), `privacy`, `httpOption`, `sandbox`,
   `memoryLimit`, `minScale`, `maxScale`, `timeout`, `description`
+- [ ] `env:` blocks (`provider.env` or function-level, as supported by the
+  official serverless plugin) are **ignored** — env/secrets live on the Scaleway
+  namespace in the Console, never in the repo; the deploy prints a warning
+  annotation for each ignored block (issue #81), so nothing drops silently
 - [ ] Secrets set: `SCW_ACCESS_KEY`, `SCW_SECRET_KEY`, `SCW_DEFAULT_PROJECT_ID`
   (see the [secrets table](#quickstart)); region comes from `scwRegion:`
 - [ ] Key belongs to an IAM **application** with least-privilege scope on the
@@ -268,6 +272,7 @@ create/update).
 | `no serverless.yml in the caller repo` | Nothing to deploy | Put `serverless.yml` at the repo root |
 | `Namespace … not found (region …)` | Namespace not visible for this project / key | Check IAM scope; the name comes from `service:` in `serverless.yml` |
 | `Runtime '…' not available in …` | Runtime does not exist in the region | Fix `runtime:` in `serverless.yml` — the error lists all available runtimes |
+| `::warning:: runtime '…' has status 'eol'/'eos'` | The pinned runtime is end-of-life/-support — it still deploys (warn-only, like the official serverless plugin) | Plan a runtime migration in `serverless.yml` (e.g. `python310` → `python313`) |
 | `bundle collision: '…' is duplicated` | Two sources ship the same zip-root path | Scope one bundle to its package subdir via `owner/repo@<sha>:<subdir>` |
 | `refusing zip upload to unexpected host '…'` | Presigned URL host is not `*.scw.cloud` (tampered API response) | Fail-fast safety check — investigate, do not bypass |
 | `refusing zip upload redirect (HTTP 3xx)` | The presigned PUT was redirected — following it would forward the auth token to another host | Fail-fast safety check — investigate, do not bypass |
