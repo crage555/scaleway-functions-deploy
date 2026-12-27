@@ -616,8 +616,10 @@ def _upload_and_redeploy(
 
 
 def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
-    """Phase 2: poll all functions via get_function (round-robin) until all are
-    non-transient or the overall deadline expires.
+    """Phase 2: poll all functions via get_function until all are non-transient
+    or the overall deadline expires. Issue #83: the per-round polls run in
+    parallel (small pool) — a round costs ~1x RTT instead of N x RTT, and one
+    slow call no longer delays the status of all other functions.
 
     Replaces wait_for_function: its 300s default per call was exceeded by a slow
     function, and because TimeoutError is an OSError, call_api repeated the wait
@@ -626,23 +628,35 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
     end = time.monotonic() + deadline_s
     last_status = {}
     while pending:
-        for name, fid in list(pending.items()):
-            fn = call_api(api.get_function, function_id=fid, region=region)
-            status = str(getattr(fn, "status", ""))
-            last_status[name] = status
-            if status not in TRANSIENT_STATUSES:
-                if status == "error":
-                    raise RuntimeError(
-                        f"Function {name}{_fid_suf(fid)} is in status 'error'"
-                        " after deploy"
-                    )
-                _log(f"deployed {name} (status={status})")
-                # issue #81: surface the API's runtime_message after the build
-                # (like the official plugin's printFunctionInformationAfterDeployment)
-                runtime_message = str(getattr(fn, "runtime_message", "") or "")
-                if runtime_message:
-                    print(f"::warning::runtime message for {name}: {runtime_message}")
-                del pending[name]
+        with ThreadPoolExecutor(max_workers=min(4, len(pending))) as ex:
+            futs = {
+                ex.submit(call_api, api.get_function, function_id=fid, region=region): (
+                    name,
+                    fid,
+                )
+                for name, fid in list(pending.items())
+            }
+            for fut in as_completed(futs):
+                name, fid = futs[fut]
+                fn = fut.result()  # call errors propagate like before
+                status = str(getattr(fn, "status", ""))
+                last_status[name] = status
+                if status not in TRANSIENT_STATUSES:
+                    if status == "error":
+                        raise RuntimeError(
+                            f"Function {name}{_fid_suf(fid)} is in status 'error'"
+                            " after deploy"
+                        )
+                    _log(f"deployed {name} (status={status})")
+                    # issue #81: surface the API's runtime_message after the build
+                    # (like the official plugin's
+                    # printFunctionInformationAfterDeployment)
+                    runtime_message = str(getattr(fn, "runtime_message", "") or "")
+                    if runtime_message:
+                        print(
+                            f"::warning::runtime message for {name}: {runtime_message}"
+                        )
+                    del pending[name]
         if not pending or time.monotonic() >= end:
             break
         time.sleep(WAIT_POLL_S)
@@ -704,6 +718,7 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
 
         by_name = {}
         domain_by_name = {}  # issue #41: public domain per function (not a secret)
+        fn_obj_by_name = {}  # issue #83: full Function objects from the list call
         page = 1
         while True:
             fns_resp = call_api(
@@ -717,6 +732,7 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
             domain_by_name.update(
                 {f.name: getattr(f, "domain_name", None) for f in fns_resp.functions}
             )
+            fn_obj_by_name.update({f.name: f for f in fns_resp.functions})
             total = getattr(fns_resp, "total_count", None) or len(by_name)
             if not fns_resp.functions or len(by_name) >= total:
                 break
@@ -742,10 +758,19 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
         # get MCP_PUBLIC_BASE_URL in a follow-up update after the first build
         skipped_base_url = set()
 
-        def _public_base_url_env(fid, domain):
-            """Merged function-level env with MCP_PUBLIC_BASE_URL set (if absent)."""
-            cur = call_api(api.get_function, function_id=fid, region=region)
-            env = dict(getattr(cur, "environment_variables", None) or {})
+        def _public_base_url_env(name, fid, domain):
+            """Merged function-level env with MCP_PUBLIC_BASE_URL set (if absent).
+            Issue #83: the list_functions response already carries the full
+            Function model (incl. environment_variables) — reuse it and save one
+            get_function per existing function. Safety fallback: an empty/None
+            env dict from the list object triggers the detail fetch, so a server
+            that strips env vars from list responses can never cause an update
+            that wipes existing variables."""
+            fn_obj = fn_obj_by_name.get(name)
+            env = dict(getattr(fn_obj, "environment_variables", None) or {})
+            if not env:
+                cur = call_api(api.get_function, function_id=fid, region=region)
+                env = dict(getattr(cur, "environment_variables", None) or {})
             url = f"https://{domain}"
             env.setdefault("MCP_PUBLIC_BASE_URL", url)
             _log_detail(f"public base url: {url}")
@@ -759,7 +784,7 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                 if set_base_url:
                     if domain:
                         attrs["environment_variables"] = _public_base_url_env(
-                            fid, domain
+                            name, fid, domain
                         )
                     else:
                         _log(

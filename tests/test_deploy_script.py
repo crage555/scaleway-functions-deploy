@@ -1320,3 +1320,80 @@ def test_runtime_message_after_build_is_surfaced(monkeypatch, capsys):
     _run_deploy(api)
     out = capsys.readouterr().out
     assert "::warning::runtime message for fct-a: python314 EOL" in out
+
+
+def test_phase1_reuses_list_env_no_detail_fetch(monkeypatch):
+    # issue #83: the list_functions response carries the full Function model
+    # (incl. environment_variables) — an existing function with env vars set
+    # needs NO extra get_function before the update (saves 1 API call each)
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.delenv("DEPLOY_SET_PUBLIC_BASE_URL", raising=False)
+    existing = [SimpleNamespace(name="fct-a", id="fid-existing")]
+    api = _FakeApi(existing=existing, env={"A": "1"})
+    orig_list = api.list_functions
+
+    def list_with_env(**kw):
+        resp = orig_list(**kw)
+        resp.functions = [
+            SimpleNamespace(**vars(f), environment_variables={"A": "1"})
+            for f in resp.functions
+        ]
+        return resp
+
+    api.list_functions = list_with_env
+    _run_deploy(api)
+    gets = [c for m, c in api.calls if m == "get_function"]
+    # only the readiness polls (1 per function), no phase-1 detail fetch
+    assert len(gets) == 2
+    updates = [
+        c
+        for m, c in api.calls
+        if m == "update_function" and "environment_variables" in c
+    ]
+    merged = updates[0]["environment_variables"]
+    assert merged["A"] == "1"  # existing value preserved from the list object
+    assert merged["MCP_PUBLIC_BASE_URL"].startswith("https://")
+
+
+def test_phase1_empty_list_env_falls_back_to_detail_fetch(monkeypatch):
+    # issue #83 safety fallback: an empty env dict from the list object must
+    # trigger the detail fetch — a server stripping env vars from list
+    # responses can never cause an update that wipes existing variables
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.delenv("DEPLOY_SET_PUBLIC_BASE_URL", raising=False)
+    existing = [SimpleNamespace(name="fct-a", id="fid-existing")]
+    api = _FakeApi(existing=existing, env={"SECRET": "keep-me"})
+    orig_list = api.list_functions
+
+    def list_with_empty_env(**kw):
+        resp = orig_list(**kw)
+        resp.functions = [
+            SimpleNamespace(**vars(f), environment_variables={}) for f in resp.functions
+        ]
+        return resp
+
+    api.list_functions = list_with_empty_env
+    _run_deploy(api)
+    gets = [c for m, c in api.calls if m == "get_function"]
+    # 1 env detail fetch (fct-a only — fct-b is new and gets no phase-1 fetch)
+    # + 1 readiness poll per function
+    assert len(gets) == 3
+    updates = [
+        c
+        for m, c in api.calls
+        if m == "update_function" and "environment_variables" in c
+    ]
+    assert updates[0]["environment_variables"]["SECRET"] == "keep-me"
+
+
+def test_wait_all_ready_polls_all_pending_in_parallel(monkeypatch):
+    # issue #83: per-round polls run in a thread pool — with N pending
+    # functions, exactly N get_function calls happen per round and all
+    # reach 'deployed'; one slow call no longer delays the others
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi()
+    monkeypatch.setattr(deploy, "WAIT_POLL_S", 0)
+    by_name = {name: f"id-{name}" for name in ("f1", "f2", "f3")}
+    deploy._wait_all_ready(api, by_name, "fr-par", deadline_s=5)
+    gets = [c for m, c in api.calls if m == "get_function"]
+    assert len(gets) == 3  # one poll per function in the single round
