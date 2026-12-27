@@ -270,7 +270,7 @@ create/update).
 | `403` on GET/list calls | Wrong principal or policy scope | Check the IAM policy's principal and resource scope |
 | `403` only on PATCH / `update_function` | Permission set lacks write rights on the namespace | Attach a write-level Functions permission set (e.g. `FunctionsFullAccess`) scoped to the **namespace resource** |
 | `no serverless.yml in the caller repo` | Nothing to deploy | Put `serverless.yml` at the repo root |
-| `Namespace … not found (region …)` | Namespace not visible for this project / key | Check IAM scope; the name comes from `service:` in `serverless.yml` |
+| `Namespace … not found (region …)` / `namespace … not visible in … for this project` | Namespace not visible for this project / key (first form: deploy step, second: preflight) | Check IAM scope; the name comes from `service:` in `serverless.yml` |
 | `Runtime '…' not available in …` | Runtime does not exist in the region | Fix `runtime:` in `serverless.yml` — the error lists all available runtimes |
 | `::warning:: runtime '…' has status 'eol'/'eos'` | The pinned runtime is end-of-life/-support — it still deploys (warn-only, like the official serverless plugin) | Plan a runtime migration in `serverless.yml` (e.g. `python310` → `python313`) |
 | `bundle collision: '…' is duplicated` | Two sources ship the same zip-root path | Scope one bundle to its package subdir via `owner/repo@<sha>:<subdir>` |
