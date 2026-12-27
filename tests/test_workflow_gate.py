@@ -286,3 +286,15 @@ def test_deploy_environment_input_wired_to_job():
     assert "default: deploy" in m.group(1)
     assert "required: false" in m.group(1)
     assert "environment: ${{ inputs.deploy_environment }}" in WORKFLOW
+
+
+def test_no_input_interpolation_in_run_blocks():
+    # security review W1: workflow inputs must reach bash via env indirection —
+    # direct ${{ inputs.* }} in run: is a command-injection surface for callers
+    # composing inputs from github.event data (e.g. branch names)
+    chunks = WORKFLOW.split("run: |")
+    assert len(chunks) > 1
+    for chunk in chunks[1:]:
+        block = chunk.split("\n      - ")[0]
+        assert "${{ inputs." not in block, block.splitlines()[0]
+        assert "${{ secrets." not in block, block.splitlines()[0]

@@ -132,16 +132,22 @@ jobs:
           path: .deploy-tooling
           ref: ${{ job.workflow_sha }}
 
-      # Namespace + region: inputs override, else read from serverless.yml
+      # Namespace + region: inputs override, else read from serverless.yml.
+      # Inputs reach bash via env indirection, never via ${{ }} interpolation
+      # in run: — a caller composing inputs from github.event data (e.g. a
+      # branch name) would otherwise have a command-injection surface.
       - name: Resolve namespace + region
+        env:
+          NS_NAME_INPUT: ${{ inputs.namespace }}
+          NS_REGION_INPUT: ${{ inputs.region }}
         run: |
           set -e
           if [ ! -f serverless.yml ]; then
             echo "::error::no serverless.yml in the caller repo ($GITHUB_REPOSITORY) — nothing to deploy"
             exit 1
           fi
-          NS_NAME="${{ inputs.namespace }}"
-          NS_REGION="${{ inputs.region }}"
+          NS_NAME="${NS_NAME_INPUT}"
+          NS_REGION="${NS_REGION_INPUT}"
           if [ -z "$NS_NAME" ]; then
             NS_NAME=$(sed -n 's/^service:[[:space:]]*//p' serverless.yml | head -1 | tr -d '[:space:]')
           fi
@@ -203,6 +209,8 @@ jobs:
           SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
           SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
           SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
+          # env indirection instead of ${{ }} in run: (injection-safe, see above)
+          LOG_DETAILS_INPUT: ${{ inputs.log_details }}
         run: |
           set -e
           for s in SCW_ACCESS_KEY SCW_SECRET_KEY SCW_DEFAULT_PROJECT_ID; do
@@ -226,7 +234,7 @@ jobs:
             # issue #74: the other namespace names of the project are infrastructure
             # inventory — only listed on explicit opt-in, otherwise just the count
             COUNT=$(jq '.namespaces | length' /tmp/scw_ns.json 2>/dev/null || echo 0)
-            if [ "${{ inputs.log_details }}" = "1" ]; then
+            if [ "$LOG_DETAILS_INPUT" = "1" ]; then
               jq -r '.namespaces[]?.name' /tmp/scw_ns.json | head -10
             else
               echo "$COUNT namespace(s) visible in this project — check service: in serverless.yml; rerun with log_details: \"1\" to list them"
