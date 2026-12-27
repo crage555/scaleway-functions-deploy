@@ -157,6 +157,7 @@ def parse_serverless_yml(text):
         "region": "fr-par",
         "excludes": [],
         "functions": {},
+        "env_ignored": [],  # issue #81: env: blocks we do NOT apply (namespace env instead)
     }
     lines = text.splitlines()
     i = 0
@@ -172,6 +173,8 @@ def parse_serverless_yml(text):
         m = re.match(r"^  scwRegion:\s*(\S+)", line)
         if m:
             out["region"] = m.group(1)
+        if not in_functions and re.match(r"^  env:\s*$", line):
+            out["env_ignored"].append("provider")
         m = re.match(r'^    - "!([^"]+)"', line)
         if m:
             out["excludes"].append(m.group(1))
@@ -193,6 +196,8 @@ def parse_serverless_yml(text):
                             kv.group(2).split(" #")[0].strip()
                         )  # strip inline comments
                     i += 1
+                if "env" in fn:  # issue #81: function-level env: is ignored
+                    out["env_ignored"].append(fn["name"])
                 out["functions"][fn["name"]] = fn
                 continue
         i += 1
@@ -517,7 +522,8 @@ def make_api():
 def _check_runtime(api, cfg, region):
     """Pre-flight like the scw CLI (validateRuntime in custom_deploy.go):
     the configured runtime must exist in the region, otherwise fail early
-    with a clear error instead of mid-deploy."""
+    with a clear error instead of mid-deploy. Issue #81: an EOL/EOS runtime
+    still deploys — warn (like the official serverless plugin does)."""
     runtime = cfg["runtime"]
     resp = call_api(api.list_function_runtimes, region=region)
     names = sorted(str(getattr(r, "name", "")) for r in resp.runtimes)
@@ -525,6 +531,18 @@ def _check_runtime(api, cfg, region):
         raise RuntimeError(
             f"Runtime '{runtime}' not available in {region} — available: {', '.join(names)}"
         )
+    rt = next(
+        (r for r in resp.runtimes if str(getattr(r, "name", "")) == runtime), None
+    )
+    status = str(getattr(rt, "status", "") or "").lower()
+    if status and status != "available":
+        print(
+            f"::warning::runtime '{runtime}' has status '{status}' in {region} "
+            f"(EOL/EOS) — plan a runtime migration"
+        )
+    status_message = str(getattr(rt, "status_message", "") or "")
+    if status_message:
+        print(f"::warning::runtime '{runtime}': {status_message}")
     _log(f"runtime pre-flight ok: '{runtime}' available in {region}")
 
 
@@ -619,6 +637,11 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
                         " after deploy"
                     )
                 _log(f"deployed {name} (status={status})")
+                # issue #81: surface the API's runtime_message after the build
+                # (like the official plugin's printFunctionInformationAfterDeployment)
+                runtime_message = str(getattr(fn, "runtime_message", "") or "")
+                if runtime_message:
+                    print(f"::warning::runtime message for {name}: {runtime_message}")
                 del pending[name]
         if not pending or time.monotonic() >= end:
             break
@@ -634,6 +657,14 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
     """api/client/put_zip are injectable for tests (otherwise make_api()/_put_zip)."""
     with open(YML, encoding="utf-8") as f:
         cfg = parse_serverless_yml(f.read())
+    # issue #81: env: blocks are deliberately NOT applied (env/secrets live on
+    # the Scaleway namespace) — but never silently: a consumer migrating from
+    # the official serverless plugin expects provider.env / function env to work
+    for scope in cfg.get("env_ignored") or []:
+        print(
+            f"::warning::serverless.yml: env: block in '{scope}' is IGNORED by "
+            "this deploy — set env vars on the Scaleway namespace in the Console"
+        )
     region, ns_name = cfg["region"], cfg["service"]
     # validate + fetch bundles BEFORE any Scaleway API call (fail fast on a broken
     # spec before anything happens to the namespace)
