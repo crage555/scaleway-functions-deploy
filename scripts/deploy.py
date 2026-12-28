@@ -628,6 +628,10 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
     end = time.monotonic() + deadline_s
     last_status = {}
     while pending:
+        # collect the whole round before failing: with several functions
+        # failing at once (the normal case for a shared cause like IAM or a
+        # bad runtime), the first failure must not hide the others
+        round_failed = []
         with ThreadPoolExecutor(max_workers=min(4, len(pending))) as ex:
             futs = {
                 ex.submit(call_api, api.get_function, function_id=fid, region=region): (
@@ -638,15 +642,22 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
             }
             for fut in as_completed(futs):
                 name, fid = futs[fut]
-                fn = fut.result()  # call errors propagate like before
+                try:
+                    fn = fut.result()  # call errors are collected, not raised
+                except Exception as exc:
+                    round_failed.append(
+                        f"{name}{_fid_suf(fid)}: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                    continue
                 status = str(getattr(fn, "status", ""))
                 last_status[name] = status
                 if status not in TRANSIENT_STATUSES:
                     if status == "error":
-                        raise RuntimeError(
-                            f"Function {name}{_fid_suf(fid)} is in status 'error'"
-                            " after deploy"
+                        round_failed.append(
+                            f"{name}{_fid_suf(fid)} is in status 'error' after deploy"
                         )
+                        continue
                     _log(f"deployed {name} (status={status})")
                     # issue #81: surface the API's runtime_message after the build
                     # (like the official plugin's
@@ -657,6 +668,13 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
                             f"::warning::runtime message for {name}: {runtime_message}"
                         )
                     del pending[name]
+        if round_failed:
+            # every failure of the round, then the hard abort
+            raise RuntimeError(
+                "deploy failed for "
+                f"{len(round_failed)} function(s): "
+                + "; ".join(sorted(round_failed))
+            )
         if not pending or time.monotonic() >= end:
             break
         time.sleep(WAIT_POLL_S)
@@ -733,10 +751,21 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                 {f.name: getattr(f, "domain_name", None) for f in fns_resp.functions}
             )
             fn_obj_by_name.update({f.name: f for f in fns_resp.functions})
-            total = getattr(fns_resp, "total_count", None) or len(by_name)
-            if not fns_resp.functions or len(by_name) >= total:
+            total = getattr(fns_resp, "total_count", None)
+            if not fns_resp.functions:
+                break  # empty page = end of the list — works without total_count
+            if total is not None and len(by_name) >= total:
                 break
             page += 1
+        # total_count is optional in responses — if it IS reported but we read
+        # fewer functions than that, the deploy would silently miss functions
+        # (no update, no prune) -> surface it instead of failing silently.
+        total = getattr(fns_resp, "total_count", None)
+        if total and len(by_name) < total:
+            print(
+                f"::warning::list_functions: read {len(by_name)} of "
+                f"{total} reported functions — pagination ended early"
+            )
 
         # Phase 1: configure all functions + upload zip + trigger redeploy.
         # Per-function work is independent -> bounded thread pool
@@ -840,8 +869,15 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                 except Exception as e:  # keep deploying the rest, then fail named
                     errors.append((futures[fut], e))
         if errors:
-            name, err = errors[0]
-            raise RuntimeError(f"deploy of function {name} failed: {err}") from err
+            # parallel deploys usually share one cause (IAM, runtime, quota) —
+            # report every failed function, not just the first one
+            summary = "; ".join(
+                f"{name}: {type(err).__name__}: {err}" for name, err in errors
+            )
+            raise RuntimeError(
+                f"deploy of {len(errors)}/{len(cfg['functions'])} "
+                f"function(s) failed: {summary}"
+            ) from errors[0][1]
         # Phase 2: wait for all functions (they build in parallel), one overall deadline
         _wait_all_ready(api, {name: by_name[name] for name in cfg["functions"]}, region)
 
