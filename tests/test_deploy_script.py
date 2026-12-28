@@ -208,6 +208,8 @@ class _FakeApi:
 
     def list_functions(self, **kwargs):
         self._rec("list_functions", **kwargs)
+        if kwargs.get("page", 1) > 1:
+            return SimpleNamespace(functions=[])  # page 2 = empty = end
         fns = [
             SimpleNamespace(
                 name=n,
@@ -592,6 +594,100 @@ def test_deploy_paginates_list_functions(monkeypatch):
     assert not [c for m, c in api.calls if m == "create_function"]
     deletes = [c for m, c in api.calls if m == "delete_function"]
     assert deletes == [{"function_id": "id-old", "region": "fr-par"}]
+
+
+def test_deploy_paginates_without_total_count(monkeypatch):
+    # total_count is optional in list responses — pagination must run until
+    # an EMPTY page, never stop after page 1 just because total_count is
+    # missing (otherwise namespaces > 1 page deploy incompletely, silently)
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi()
+    pages = {
+        1: SimpleNamespace(functions=[SimpleNamespace(name="fct-a", id="id-a")]),
+        2: SimpleNamespace(functions=[SimpleNamespace(name="fct-b", id="id-b")]),
+        3: SimpleNamespace(functions=[]),  # end of the list, no total_count
+    }
+    seen_pages = []
+
+    def list_functions(**kw):
+        page = kw.get("page", 1)
+        seen_pages.append(page)
+        return pages[page]
+
+    api.list_functions = list_functions
+    _run_deploy(api)
+    assert seen_pages == [1, 2, 3]
+    # no create — both functions from page 2 were matched as existing
+    assert not [m for m, _ in api.calls if m == "create_function"]
+
+
+def test_deploy_warns_when_pagination_short_of_total_count(monkeypatch, capsys):
+    # if total_count IS reported but pagination ends with fewer functions
+    # read, that must be a visible warning — not a silent partial deploy
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi()
+    pages = {
+        1: SimpleNamespace(
+            functions=[SimpleNamespace(name="fct-a", id="id-a")], total_count=3
+        ),
+        2: SimpleNamespace(functions=[], total_count=3),
+    }
+
+    def list_functions(**kw):
+        return pages[kw.get("page", 1)]
+
+    api.list_functions = list_functions
+    _run_deploy(api)
+    out = capsys.readouterr().out
+    assert "::warning::" in out and "read 1 of 3" in out
+
+
+def test_deploy_reports_all_phase1_failures(monkeypatch):
+    # parallel deploys usually share one cause — the error must name EVERY
+    # failed function, not only the first one as_completed happened to yield
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.setenv("DEPLOY_SET_PUBLIC_BASE_URL", "0")
+    api = _FakeApi()
+
+    def failing(**kw):
+        raise RuntimeError("boom")
+
+    api.update_function = failing
+    api.create_function = failing
+    try:
+        _run_deploy(api)
+    except RuntimeError as e:
+        msg = str(e)
+        assert "2/2" in msg
+        assert "fct-a" in msg and "fct-b" in msg
+        assert "boom" in msg
+    else:
+        raise AssertionError("deploy with all functions failing must raise")
+
+
+def test_wait_all_ready_reports_all_failed_functions(monkeypatch):
+    # several failures in one round (status 'error' AND a poll error) — the
+    # round must complete and the summary must name all of them
+    monkeypatch.setattr(deploy.time, "sleep", lambda s: None)
+    api = _FakeApi()
+
+    def gf(**kw):
+        if kw["function_id"] == "id-a":
+            raise RuntimeError("poll failed")
+        return SimpleNamespace(id=kw["function_id"], status="error")
+
+    api.get_function = gf
+    try:
+        deploy._wait_all_ready(
+            api, {"fct-a": "id-a", "fct-b": "id-b"}, "fr-par", deadline_s=5
+        )
+    except RuntimeError as e:
+        msg = str(e)
+        assert "fct-a" in msg and "poll failed" in msg
+        assert "fct-b" in msg and "'error'" in msg
+        assert "2 function(s)" in msg
+    else:
+        raise AssertionError("a round with failures must raise")
 
 
 def test_deploy_fails_when_function_status_error_after_wait(monkeypatch):
