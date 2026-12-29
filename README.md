@@ -65,8 +65,10 @@ jobs:
 
 **2. A `serverless.yml`** at the repo root (see `serverless.yml.example` in this
 repo) — your **declarative single source** (`service` / `provider.runtime` /
-`provider.scwRegion` / `package.patterns` / `functions`), parsed by a small
-stdlib-only parser, no framework needed:
+`provider.scwRegion` / `package.patterns` / `functions`), parsed with PyYAML
+(`safe_load`, pinned): full YAML — comments, quoting, nested blocks, multiline
+scalars — with the official plugin's `package.patterns` semantics (`!…` entries
+exclude, entries without `!` form an allowlist for repo files):
 
 ```yaml
 service: ns-my-project          # existing Scaleway namespace
@@ -195,7 +197,8 @@ jobs:
   deploy; review the diff between the tags before merging
 - [ ] `serverless.yml` at your repo root (start from `serverless.yml.example`)
 - [ ] Parsed fields: `service`, `provider.name` / `provider.runtime` /
-  `provider.scwRegion`, `package.patterns` (double-quoted `"!…"` excludes), and per
+  `provider.scwRegion`, `package.patterns` (`"!…"` entries exclude, entries
+  without `!` form an allowlist — only matching repo paths are packed), and per
   function: `handler` (required), `privacy`, `httpOption`, `sandbox`,
   `memoryLimit`, `minScale`, `maxScale`, `timeout`, `description`
 - [ ] `env:` blocks (`provider.env` or function-level, as supported by the

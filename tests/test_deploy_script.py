@@ -64,9 +64,9 @@ def test_parse_serverless_yml_reads_example():
     assert list(cfg["functions"]) == ["fct-my-server"]
     fn = cfg["functions"]["fct-my-server"]
     assert fn["handler"] == "my-server/handler.handle"
-    assert fn["httpOption"] == "redirected"  # inline comment stripped
+    assert fn["httpOption"] == "redirected"  # inline comment handled by YAML
     assert fn["sandbox"] == "v2"
-    assert fn["maxScale"] == "2"
+    assert fn["maxScale"] == 2  # YAML scalars keep their natural types
     assert fn["timeout"] == "60s"
     assert "node_modules/**" in cfg["excludes"] and "tests/**" in cfg["excludes"]
     assert "scripts/**" in cfg["excludes"]  # CI deploy tool not in the function zip
@@ -175,6 +175,107 @@ def test_excluded_helper():
     assert deploy._excluded("README.md", pats)
     assert not deploy._excluded("shared/dav.py", pats)
     assert not deploy._excluded("my-server/handler.py", pats)
+
+
+def test_parser_preserves_values_containing_hash_sequences():
+    # review issue 10: the old line parser cut values at " #" — a description
+    # legitimately containing that sequence must survive (YAML comments need
+    # the ' #' at the START of a token, not inside a value)
+    cfg = deploy.parse_serverless_yml(
+        "service: ns-x\n"
+        "provider:\n"
+        "  runtime: python314\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a.handle\n"
+        '    description: "route #frag and #tags are part of the value"\n'
+    )
+    assert cfg["functions"]["fct-a"]["description"] == (
+        "route #frag and #tags are part of the value"
+    )
+
+
+def test_parser_keeps_nested_blocks_inside_functions():
+    # review issue 10: the old parser ended a function at the first line with
+    # more than 4 spaces of indent — deeper nesting must not truncate it
+    cfg = deploy.parse_serverless_yml(
+        "service: ns-x\n"
+        "provider:\n"
+        "  runtime: python314\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a.handle\n"
+        "    labels:\n"
+        "      team: core\n"
+        "      tier:\n"
+        "        name: gold\n"
+        "    privacy: private\n"
+    )
+    fn = cfg["functions"]["fct-a"]
+    assert fn["privacy"] == "private"  # keys AFTER a nested block survive
+    assert fn["labels"]["team"] == "core"
+    assert fn["labels"]["tier"]["name"] == "gold"
+
+
+def test_parser_handles_quoted_and_multiline_scalars():
+    # review issue 10: quoting and multiline scalars are YAML's job now
+    cfg = deploy.parse_serverless_yml(
+        "service: 'ns-x'\n"
+        "provider:\n"
+        '  runtime: "python314"  # quoted\n'
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a.handle\n"
+        "    description: >\n"
+        "      line one\n"
+        "      line two\n"
+    )
+    assert cfg["service"] == "ns-x"
+    assert cfg["runtime"] == "python314"
+    assert cfg["functions"]["fct-a"]["description"] == "line one line two\n"
+
+
+def test_positive_patterns_form_an_allowlist():
+    # review issue 5: entries WITHOUT '!' are an allowlist (official plugin
+    # semantics) — only matching paths land in the zip, not everything
+    cfg = deploy.parse_serverless_yml(
+        "service: x\n"
+        "provider:\n"
+        "  runtime: python314\n"
+        "package:\n"
+        "  patterns:\n"
+        '    - "src/**"\n'
+        '    - "!src/secrets.json"\n'
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a.handle\n"
+    )
+    assert cfg["includes"] == ["src/**"]
+    assert cfg["excludes"] == ["src/secrets.json"]
+
+
+def test_build_zip_allowlists_repo_files(tmp_path, monkeypatch):
+    # positive patterns: ONLY matching repo files are packed; excludes still
+    # win within the allowlist; ALWAYS_EXCLUDED keeps applying
+    cfg = deploy.parse_serverless_yml(
+        "service: x\n"
+        "provider:\n"
+        "  runtime: python314\n"
+        "package:\n"
+        "  patterns:\n"
+        '    - "src/**"\n'
+        '    - "!src/skip.py"\n'
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "keep.py").write_text("x = 1")
+    (tmp_path / "src" / "skip.py").write_text("x = 2")
+    (tmp_path / "other.py").write_text("x = 3")
+    dest = str(tmp_path / "b.zip")
+    deploy.build_zip(cfg, dest)
+    names = zipfile.ZipFile(dest).namelist()
+    assert names == ["src/keep.py"]  # allowlist in, exclude + non-match out
 
 
 # --- SDK deploy flow with FakeApi (no network, no SDK needed) ---
@@ -1493,3 +1594,30 @@ def test_wait_all_ready_polls_all_pending_in_parallel(monkeypatch):
     deploy._wait_all_ready(api, by_name, "fr-par", deadline_s=5)
     gets = [c for m, c in api.calls if m == "get_function"]
     assert len(gets) == 3  # one poll per function in the single round
+
+
+def test_build_zip_allowlist_does_not_apply_to_bundle_files(tmp_path, monkeypatch):
+    # positive package.patterns are an allowlist for REPO files only — bundles
+    # (DEPLOY_BUNDLES) are an explicit separate intent and are governed by
+    # excludes + ALWAYS_EXCLUDED alone, so they are never silently dropped
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "handler.py").write_text("h=1")
+    src = tmp_path / "src"
+    (src / "scw_mcp").mkdir(parents=True)
+    (src / "scw_mcp" / "__init__.py").write_text("v=1")
+    bundles = [
+        {
+            "owner": "crage555",
+            "repo": "scaleway-mcp-common",
+            "sha": SHA,
+            "subdir": None,
+            "src": str(src),
+        }
+    ]
+    cfg = {"excludes": [], "includes": ["handler.py"]}
+    names = zipfile.ZipFile(
+        deploy.build_zip(cfg, str(tmp_path / "b.zip"), bundles)
+        and str(tmp_path / "b.zip")
+    ).namelist()
+    assert "handler.py" in names  # repo: allowlist applies
+    assert "scw_mcp/__init__.py" in names  # bundle: allowlist does NOT apply

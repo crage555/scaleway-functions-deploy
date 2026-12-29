@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Deploy via the official Scaleway Python SDK — replaces the serverless CLI.
 
-Reads serverless.yml as the declarative single source (small parser, no framework),
+Reads serverless.yml as the declarative single source (PyYAML safe_load —
+pinned in requirements-deploy.txt and requirements-test.txt),
 builds the zip like package.patterns, and deploys per function mirroring the
 official CLI flow (`scw function deploy`, scaleway-cli custom_deploy.go):
   list namespaces (by name) -> list functions -> create|update (all attributes)
@@ -19,7 +20,7 @@ SCW_DEFAULT_ORGANIZATION_ID / SCW_DEFAULT_REGION (env, checked in preflight).
 Namespace env/secrets are NOT touched (they stay on the namespace in the Console).
 
 SDK imports are lazy (only in make_api) — the test suite imports this module
-without the SDK installed. stdlib only + (in the deploy job) scaleway==2.15.0.
+without the SDK installed. stdlib + PyYAML + (in the deploy job) scaleway==2.15.0.
 Usage: SCW_* set -> python3 scripts/deploy.py [--prune]
 (--prune = singleSource replacement: deletes functions in the namespace that are
 not declared in the yml)
@@ -150,72 +151,56 @@ def _redact(msg):
 
 
 def parse_serverless_yml(text):
-    """Minimal parser for our serverless.yml (service/provider/package.patterns/functions)."""
+    """serverless.yml via PyYAML (safe_load — pinned in both requirements
+    files): comments, quoting, nested blocks and multiline scalars are YAML's
+    problem now, not ours. package.patterns keeps the official plugin's
+    semantics: entries starting with '!' are excludes, entries WITHOUT '!'
+    form an allowlist (only matching paths land in the zip — what migrants
+    from the official serverless plugin expect)."""
+    import yaml
+
+    doc = yaml.safe_load(text) or {}
+    provider = doc.get("provider") or {}
+    package = doc.get("package") or {}
     out = {
-        "service": None,
-        "runtime": None,
-        "region": "fr-par",
+        "service": doc.get("service"),
+        "runtime": provider.get("runtime"),
+        "region": provider.get("scwRegion") or "fr-par",
         "excludes": [],
+        "includes": [],
         "functions": {},
         "env_ignored": [],  # issue #81: env: blocks we do NOT apply (namespace env instead)
     }
-    lines = text.splitlines()
-    i = 0
-    in_functions = False  # only from "functions:" on are 2-space keys function names
-    while i < len(lines):
-        line = lines[i]
-        m = re.match(r"^service:\s*(\S+)", line)
-        if m:
-            out["service"] = m.group(1)
-        m = re.match(r"^  runtime:\s*(\S+)", line)
-        if m:
-            out["runtime"] = m.group(1)
-        m = re.match(r"^  scwRegion:\s*(\S+)", line)
-        if m:
-            out["region"] = m.group(1)
-        if not in_functions and re.match(r"^  env:\s*$", line):
-            out["env_ignored"].append("provider")
-        m = re.match(r'^    - "!([^"]+)"', line)
-        if m:
-            out["excludes"].append(m.group(1))
-        if re.match(r"^functions:\s*$", line):
-            in_functions = True
-            i += 1
-            continue
-        if in_functions and re.match(r"^[A-Za-z]", line):
-            in_functions = False  # next top-level block
-        if in_functions:
-            m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
-            if m:
-                fn = {"name": m.group(1)}
-                i += 1
-                while i < len(lines) and re.match(r"^    \S", lines[i]):
-                    kv = re.match(r"^    (\w+):\s*(.*)$", lines[i])
-                    if kv:
-                        fn[kv.group(1)] = (
-                            kv.group(2).split(" #")[0].strip()
-                        )  # strip inline comments
-                    i += 1
-                if "env" in fn:  # issue #81: function-level env: is ignored
-                    out["env_ignored"].append(fn["name"])
-                out["functions"][fn["name"]] = fn
-                continue
-        i += 1
+    for pat in package.get("patterns") or []:
+        pat = str(pat)
+        if pat.startswith("!"):
+            out["excludes"].append(pat[1:])
+        else:
+            out["includes"].append(pat)
+    if provider.get("env"):  # issue #81: provider-level env: is ignored
+        out["env_ignored"].append("provider")
+    for name, spec in (doc.get("functions") or {}).items():
+        fn = dict(spec or {})
+        fn["name"] = name
+        if fn.pop("env", None):  # issue #81: function-level env: is ignored
+            out["env_ignored"].append(name)
+        out["functions"][name] = fn
     return out
 
 
+def _match(rel, pat):
+    """glob match: 'dir/**' covers the dir itself and everything below; other
+    patterns match the full rel path or the basename."""
+    if pat.endswith("/**"):
+        p = pat[:-3]
+        return rel == p or rel.startswith(p + "/")
+    if "*" in pat:
+        return fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(os.path.basename(rel), pat)
+    return rel == pat
+
+
 def _excluded(rel, patterns):
-    for pat in patterns:
-        if pat.endswith("/**"):
-            p = pat[:-3]
-            if rel == p or rel.startswith(p + "/"):
-                return True
-        elif "*" in pat:
-            if fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(os.path.basename(rel), pat):
-                return True
-        elif rel == pat:
-            return True
-    return False
+    return any(_match(rel, pat) for pat in patterns)
 
 
 def parse_bundles(spec):
@@ -340,12 +325,17 @@ def _check_root_shadow(rel, origin):
 
 
 def build_zip(cfg, dest, bundles=None):
-    """Zip like package.patterns (negations only — everything else is included);
-    bundle directories are merged into the zip root, collision -> fail-fast.
+    """Zip like package.patterns: '!…' entries exclude, entries without '!'
+    form an allowlist (only matching repo paths land in the zip — the official
+    plugin's semantics, so migrants keep their intent). The allowlist applies
+    to repo files only: bundles (DEPLOY_BUNDLES) are an explicit, separate
+    intent and are governed by excludes + ALWAYS_EXCLUDED alone.
+    Bundle directories are merged into the zip root, collision -> fail-fast.
     package.patterns + ALWAYS_EXCLUDED also apply to bundle files (a bundle's
     tests/** or .github/** does not land unfiltered in the zip)."""
     bundles = bundles or []
     patterns = list(cfg["excludes"]) + ALWAYS_EXCLUDED
+    includes = list(cfg.get("includes") or [])
     seen = {}
     n = 0
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
@@ -400,6 +390,10 @@ def build_zip(cfg, dest, bundles=None):
                 full = os.path.join(dirpath, f)
                 rel = os.path.relpath(full, ROOT)
                 if _excluded(rel, patterns):
+                    continue
+                if includes and not any(
+                    _match(rel, pat) for pat in includes
+                ):  # allowlist: repo paths must match a positive pattern
                     continue
                 if rel in seen:
                     raise RuntimeError(
