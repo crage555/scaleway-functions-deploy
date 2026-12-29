@@ -9,10 +9,7 @@ so the test suite can import this module without the SDK installed.
 
 import os
 import re
-import socket
 import sys
-
-socket.setdefaulttimeout(30)  # the SDK calls requests without a timeout
 
 # issue #74: SDK error messages can embed resource UUIDs; the failure output
 # is exactly what consumers share when asking for help — strip them by default.
@@ -39,6 +36,21 @@ def main():
         return 1
     region = os.environ.get("NS_REGION", "fr-par")
     runtime = os.environ.get("NS_RUNTIME", "python314")
+
+    # Same time limits as deploy.py: patch requests with a (connect, read)
+    # timeout pair instead of the old module-level socket.setdefaulttimeout —
+    # a socket default is a process-wide side effect for every socket (also
+    # unrelated ones) and bounds the connection setup, not a hanging read on
+    # an open connection. The patch is applied HERE, at call time, not at
+    # import.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import deploy
+
+        deploy._patch_requests_timeout()
+    except ImportError:
+        # the requests layer is unavailable in the SDK-less test environment
+        pass
 
     from scaleway import Client
     from scaleway.function.v1beta1 import FunctionV1Beta1API
