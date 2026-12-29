@@ -447,8 +447,13 @@ def _retryable(exc):
     return isinstance(exc, OSError)
 
 
-def call_api(fn, *args, **kwargs):
-    """API call with retry+backoff — each attempt has a deadline thanks to the timeout patch."""
+def call_api(fn, *args, deadline=None, **kwargs):
+    """API call with retry+backoff — each attempt has a deadline thanks to the
+    timeout patch. deadline (time.monotonic() timestamp): when set, no further
+    attempt or backoff sleep is STARTED once it has passed — the worst-case
+    overshoot is the one in-flight attempt, bounded by the requests timeout
+    pair. Used by _wait_all_ready so its overall deadline stays hard even
+    though a TimeoutError is an OSError and therefore retryable."""
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             return fn(*args, **kwargs)
@@ -456,6 +461,8 @@ def call_api(fn, *args, **kwargs):
             if attempt == MAX_ATTEMPTS or not _retryable(exc):
                 raise
             wait = RETRY_BACKOFF_S * attempt
+            if deadline is not None and time.monotonic() + wait >= deadline:
+                raise  # deadline reached: the failure propagates instead of retrying
             _log(
                 f"  retry {attempt}/{MAX_ATTEMPTS - 1} after {type(exc).__name__}"
                 f" (waiting {wait}s)"
@@ -466,9 +473,13 @@ def call_api(fn, *args, **kwargs):
 
 def _patch_requests_timeout():
     """SDK core calls requests.request() WITHOUT a timeout (scaleway_core/api.py) —
-    we inject (connect, read), otherwise a call hangs forever (the scw-CLI problem)."""
+    we inject (connect, read), otherwise a call hangs forever (the scw-CLI problem).
+    Idempotent: make_api() may run more than once in a process (e.g. tests),
+    and re-wrapping the already-wrapped function would stack wrappers."""
     import requests
 
+    if getattr(requests, "_scw_timeout_patched", False):
+        return
     orig = requests.request
 
     def _wrapped(method, url, **kwargs):
@@ -476,6 +487,7 @@ def _patch_requests_timeout():
         return orig(method, url, **kwargs)
 
     requests.request = _wrapped
+    requests._scw_timeout_patched = True  # guard against double application
 
 
 def make_api():
@@ -628,7 +640,13 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
         round_failed = []
         with ThreadPoolExecutor(max_workers=min(4, len(pending))) as ex:
             futs = {
-                ex.submit(call_api, api.get_function, function_id=fid, region=region): (
+                ex.submit(
+                    call_api,
+                    api.get_function,
+                    function_id=fid,
+                    region=region,
+                    deadline=end,  # review issue 9: no retry/backoff beyond the overall deadline
+                ): (
                     name,
                     fid,
                 )
