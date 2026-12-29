@@ -1,4 +1,7 @@
 __pycache__/
 *.pyc
+# local tooling artifacts (issue #86)
 .deploy-tooling/
 .bundle-work/
+.pytest_cache/
+.ruff_cache/
