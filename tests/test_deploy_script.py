@@ -1069,6 +1069,8 @@ def test_fetch_bundles_uses_exact_sha_and_checks_subdir(monkeypatch, tmp_path):
         if args[0] == "checkout":
             os.makedirs(os.path.join(cwd, "scw_mcp"), exist_ok=True)
             open(os.path.join(cwd, "scw_mcp", "mod.py"), "w").write("x=1")
+        if args[0] == "rev-parse":
+            return SHA  # the checkout matches the pin
 
     monkeypatch.setattr(deploy, "_run_git", fake_run_git)
     bs = deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}:scw_mcp")
@@ -1076,6 +1078,8 @@ def test_fetch_bundles_uses_exact_sha_and_checks_subdir(monkeypatch, tmp_path):
     assert out[0]["src"].endswith(os.path.join("bundle-0", "scw_mcp"))
     fetch_call = next(c for c in calls if c[0] == "fetch")
     assert SHA in fetch_call and "--depth" in fetch_call
+    # review issue 11: the fetched checkout must be verified against the pin
+    assert next(c for c in calls if c[0] == "rev-parse")
     # kaputter subdir -> fail-fast
     bs2 = deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}:missing")
     try:
@@ -1084,6 +1088,22 @@ def test_fetch_bundles_uses_exact_sha_and_checks_subdir(monkeypatch, tmp_path):
         assert "missing" in str(e)
     else:
         raise AssertionError("sollte RuntimeError werfen")
+
+
+def test_fetch_bundles_rejects_sha_mismatch(monkeypatch, tmp_path):
+    # review issue 11: if the checkout is NOT the pinned SHA, the bundle
+    # must not silently ship whatever git resolved to
+    wrong_sha = "dead" * 10  # valid 40-char hex, != pinned SHA
+
+    def fake_run_git(args, cwd, env):
+        if args[0] == "rev-parse":
+            return wrong_sha
+        return ""
+
+    monkeypatch.setattr(deploy, "_run_git", fake_run_git)
+    bs = deploy.parse_bundles(f"crage555/scaleway-mcp-common@{SHA}")
+    with pytest.raises(RuntimeError, match="pinned SHA"):
+        deploy.fetch_bundles(bs, str(tmp_path / "work"))
 
 
 def test_build_zip_merges_bundle_into_root_and_excludes_tooling_dirs(
@@ -1686,3 +1706,48 @@ def test_wait_all_ready_passes_deadline_to_polls(monkeypatch):
     start = time.monotonic()
     deploy._wait_all_ready(api, {"fct-a": "id-a"}, "fr-par", deadline_s=60)
     assert seen and all(d is not None and d >= start + 59 for d in seen)
+
+
+def test_validate_cfg_fails_before_any_api_call(monkeypatch):
+    # review issue 12: a typo like memoryLimit: '128x' must be a named
+    # validation error BEFORE the first API call, not a ValueError mid-deploy
+    _cfg_from_text(
+        monkeypatch, TEST_YML.replace("memoryLimit: 128", "memoryLimit: 128x")
+    )
+    api = _FakeApi()
+    with pytest.raises(RuntimeError, match=r"fct-b.*memoryLimit"):
+        _run_deploy(api)
+    assert not api.calls  # nothing reached the API
+
+
+def test_validate_cfg_requires_handler_and_runtime(monkeypatch):
+    _cfg_from_text(
+        monkeypatch,
+        "service: ns-x\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a.handle\n",  # no runtime anywhere
+    )
+    with pytest.raises(RuntimeError, match=r"fct-a.*runtime"):
+        deploy._validate_cfg(deploy.parse_serverless_yml(open(deploy.YML).read()))
+    _cfg_from_text(
+        monkeypatch,
+        "service: ns-x\n"
+        "provider:\n"
+        "  runtime: python314\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    memoryLimit: 256\n",  # no handler
+    )
+    with pytest.raises(RuntimeError, match=r"fct-a.*handler"):
+        deploy._validate_cfg(deploy.parse_serverless_yml(open(deploy.YML).read()))
+
+
+def test_validate_cfg_rejects_bad_timeout(monkeypatch):
+    _cfg_from_text(
+        monkeypatch,
+        TEST_YML.replace("    timeout: 120s\n", "")
+        + "  fct-c:\n    handler: c.handle\n    timeout: 90\n",
+    )
+    with pytest.raises(RuntimeError, match=r"fct-c.*timeout.*got 90"):
+        deploy._validate_cfg(deploy.parse_serverless_yml(open(deploy.YML).read()))
