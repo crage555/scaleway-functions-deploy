@@ -14,8 +14,6 @@ import time
 from types import SimpleNamespace
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, os.path.join(_ROOT, "scripts"))
-import deploy
 
 N_FUNCS = 10
 UPLOAD_S = 0.4  # simulated upload latency per function (zip_size / bandwidth)
@@ -29,6 +27,21 @@ YML = (
     "functions:\n"
     + "".join(f"  fct-{i}:\n    handler: h/handler.handle\n" for i in range(N_FUNCS))
 )
+
+
+def _import_deploy_with_bench_yml():
+    """Point deploy at the bench yml via its DEPLOY_YML interface (review
+    issue 12) — previously this benchmark overwrote deploy.YML, coupling it
+    to an implementation detail. deploy reads DEPLOY_YML at import time, so
+    the env var must be set before the import."""
+    fd, yml = tempfile.mkstemp(suffix=".yml", prefix="bench-serverless-")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(YML)
+    os.environ["DEPLOY_YML"] = yml
+    sys.path.insert(0, os.path.join(_ROOT, "scripts"))
+    import deploy
+
+    return deploy, yml
 
 
 class BenchApi:
@@ -70,12 +83,8 @@ class BenchApi:
         self._rec("delete_function", **kw)
 
 
-def run_pool(pool):
+def run_pool(deploy, pool):
     os.environ["DEPLOY_UPLOAD_CONCURRENCY"] = str(pool)
-    fd, yml = tempfile.mkstemp(suffix=".yml")
-    with os.fdopen(fd, "w") as f:
-        f.write(YML)
-    deploy.YML = yml
 
     def slow_put_zip(upload_url, secret_key, zip_path, size):
         time.sleep(UPLOAD_S)  # simulated upload time
@@ -85,16 +94,23 @@ def run_pool(pool):
     t0 = time.monotonic()
     deploy.deploy(api=api, client=client, put_zip=slow_put_zip)
     dt = time.monotonic() - t0
-    os.unlink(yml)
     uploads = api.calls.count("get_function_upload_url")
     assert uploads == N_FUNCS
     return dt
 
 
+def main():
+    deploy, yml = _import_deploy_with_bench_yml()
+    try:
+        print(f"benchmark: {N_FUNCS} functions, {UPLOAD_S}s simulated upload each")
+        print(f"{'pool':>6} {'phase-1 wall time':>20} {'speedup vs serial':>20}")
+        serial = run_pool(deploy, 1)
+        for pool in (1, 2, 4, 8, 16):
+            dt = serial if pool == 1 else run_pool(deploy, pool)
+            print(f"{pool:>6} {dt:>18.2f}s {serial / dt:>19.2f}x")
+    finally:
+        os.unlink(yml)
+
+
 if __name__ == "__main__":
-    print(f"benchmark: {N_FUNCS} functions, {UPLOAD_S}s simulated upload each")
-    print(f"{'pool':>6} {'phase-1 wall time':>20} {'speedup vs serial':>20}")
-    serial = run_pool(1)
-    for pool in (1, 2, 4, 8, 16):
-        dt = serial if pool == 1 else run_pool(pool)
-        print(f"{pool:>6} {dt:>18.2f}s {serial / dt:>19.2f}x")
+    main()

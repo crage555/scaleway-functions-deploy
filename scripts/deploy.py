@@ -54,10 +54,12 @@ BUNDLE_SPEC = os.environ.get("DEPLOY_BUNDLES", "")
 BUNDLE_WORK = os.environ.get("DEPLOY_BUNDLE_WORK_DIR") or os.path.join(
     ROOT, ".bundle-work"
 )
-# never land in the zip (tooling/bundle work dirs = leak vector)
 # never land in the zip (tooling/bundle work dirs = leak vector). issue #48:
 # dev artifacts are never runtime files — hard-excluded regardless of the
-# consumer's package.patterns (root-anchored names also match bundle root files)
+# consumer's package.patterns (root-anchored names also match bundle root
+# files). Entries are anchored at the ZIP ROOT by design: a plain "LICENSE"
+# excludes the root file only — a "docs/LICENSE" ships unless the consumer
+# excludes it explicitly (review issue 12)
 ALWAYS_EXCLUDED = [
     ".deploy-tooling/**",
     ".bundle-work/**",
@@ -257,11 +259,15 @@ def _run_git(args, cwd, env):
     if proc.returncode != 0:
         token = os.environ.get("GITHUB_TOKEN", "")
         err = proc.stderr
+        # defense-in-depth ONLY: the token never reaches argv or the env
+        # visible to git because _git_env() passes it via GIT_CONFIG_* —
+        # this masking catches whatever a git error message still echoes
         if token:
-            err = err.replace(token, "***")  # never log the token
+            err = err.replace(token, "***")
         raise RuntimeError(
             f"git {' '.join(args)} failed (rc={proc.returncode}): {err.strip()[:500]}"
         )
+    return proc.stdout
 
 
 def fetch_bundles(bundles, work_dir=BUNDLE_WORK):
@@ -278,6 +284,15 @@ def fetch_bundles(bundles, work_dir=BUNDLE_WORK):
         _run_git(["remote", "add", "origin", url], dest, env)
         _run_git(["fetch", "-q", "--depth", "1", "origin", b["sha"]], dest, env)
         _run_git(["checkout", "-q", "--detach", "FETCH_HEAD"], dest, env)
+        # review issue 11: verify the checkout IS the pinned SHA — the fetch
+        # resolves the SHA server-side; rev-parse proves what actually landed
+        # in the bundle that goes into the zip
+        head = (_run_git(["rev-parse", "HEAD"], dest, env) or "").strip().lower()
+        if head != b["sha"]:
+            raise RuntimeError(
+                f"bundle {b['owner']}/{b['repo']}: fetched HEAD "
+                f"'{head or '<empty>'}' does not match the pinned SHA '{b['sha']}'"
+            )
         src = os.path.join(dest, b["subdir"]) if b["subdir"] else dest
         # Containment: src must stay inside the bundle checkout
         if os.path.realpath(src) != os.path.realpath(dest) and not os.path.realpath(
@@ -406,6 +421,34 @@ def build_zip(cfg, dest, bundles=None):
                 z.write(full, rel)
                 n += 1
     return n
+
+
+def _validate_cfg(cfg):
+    """Validate the parsed config BEFORE any API call (review issue 12): a
+    typo like memoryLimit: '256x' must fail here as a named validation error,
+    not as a bare ValueError mid-deploy after the namespace was touched."""
+    if not cfg["service"]:
+        raise RuntimeError("serverless.yml: 'service' (namespace name) is missing")
+    for name, fn in cfg["functions"].items():
+        if not fn.get("handler"):
+            raise RuntimeError(f"function '{name}': 'handler' is required")
+        if not (fn.get("runtime") or cfg["runtime"]):
+            raise RuntimeError(
+                f"function '{name}': no runtime (provider or function level)"
+            )
+        for key in ("memoryLimit", "minScale", "maxScale"):
+            if key in fn:
+                try:
+                    int(fn[key])
+                except (TypeError, ValueError):
+                    raise RuntimeError(
+                        f"function '{name}': '{key}' must be an integer, got {fn[key]!r}"
+                    ) from None
+        if "timeout" in fn and not re.fullmatch(r"\d+s", str(fn["timeout"])):
+            raise RuntimeError(
+                f"function '{name}': 'timeout' must be a duration string like "
+                f"'60s', got {fn['timeout']!r}"
+            )
 
 
 def _attrs(fn, cfg):
@@ -699,6 +742,8 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
     """api/client/put_zip are injectable for tests (otherwise make_api()/_put_zip)."""
     with open(YML, encoding="utf-8") as f:
         cfg = parse_serverless_yml(f.read())
+    # review issue 12: config errors fail BEFORE bundles/API work starts
+    _validate_cfg(cfg)
     # issue #81: env: blocks are deliberately NOT applied (env/secrets live on
     # the Scaleway namespace) — but never silently: a consumer migrating from
     # the official serverless plugin expects provider.env / function env to work
@@ -793,8 +838,11 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
         # Opt-out: DEPLOY_SET_PUBLIC_BASE_URL=0. Never overwrite an existing
         # function-level value; namespace env/secrets stay untouched.
         set_base_url = (os.environ.get("DEPLOY_SET_PUBLIC_BASE_URL") or "1") != "0"
-        # issue #47: functions without a domain yet (e.g. created in the Console)
-        # get MCP_PUBLIC_BASE_URL in a follow-up update after the first build
+        # issue #47: functions without a domain yet (e.g. created in the
+        # Console) get MCP_PUBLIC_BASE_URL in a follow-up update after the
+        # first build. Mutated from worker threads without a lock: set.add()
+        # is GIL-atomic in CPython and each name is added exactly once by its
+        # own worker (review issue 12)
         skipped_base_url = set()
 
         def _public_base_url_env(name, fid, domain):
@@ -850,6 +898,8 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                     **attrs,
                 )
                 fid = created.id
+                # dict write from a worker thread: GIL-atomic in CPython, one
+                # key per worker — no lock needed (review issue 12)
                 by_name[name] = fid
                 domain = getattr(created, "domain_name", None)
                 domain_by_name[name] = domain

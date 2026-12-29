@@ -8,21 +8,15 @@ so the test suite can import this module without the SDK installed.
 """
 
 import os
-import re
 import sys
 
-# issue #74: SDK error messages can embed resource UUIDs; the failure output
-# is exactly what consumers share when asking for help — strip them by default.
-# Opt-in (mirrors deploy.py): DEPLOY_LOG_DETAILS=1 keeps the raw message.
-_UUID_RE = re.compile(
-    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-)
+# shared tooling with deploy.py (same scripts dir): the requests timeout
+# patch and the UUID redaction live in ONE place (review issue 11 — two
+# copies of the redaction regex had started to drift apart)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deploy
 
-
-def _redact(msg):
-    if (os.environ.get("DEPLOY_LOG_DETAILS") or "0") == "1":
-        return msg
-    return _UUID_RE.sub("<uuid>", msg)
+_redact = deploy._redact
 
 
 def main():
@@ -42,11 +36,8 @@ def main():
     # a socket default is a process-wide side effect for every socket (also
     # unrelated ones) and bounds the connection setup, not a hanging read on
     # an open connection. The patch is applied HERE, at call time, not at
-    # import.
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    # import (and is idempotent — review issue 2).
     try:
-        import deploy
-
         deploy._patch_requests_timeout()
     except ImportError:
         # the requests layer is unavailable in the SDK-less test environment
