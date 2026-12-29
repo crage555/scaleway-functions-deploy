@@ -150,3 +150,29 @@ def test_preflight_redact_strips_uuids_by_default(monkeypatch):
     assert mod._redact(msg) == "unknown resource <uuid>"
     monkeypatch.setenv("DEPLOY_LOG_DETAILS", "1")
     assert mod._redact(msg) == msg
+
+
+def test_import_does_not_set_process_wide_socket_timeout():
+    # review issue 3: the module must no longer change the socket default for
+    # the WHOLE process at import time (side effect for unrelated sockets,
+    # and a socket default bounds connects, not hanging reads)
+    import socket
+
+    before = socket.getdefaulttimeout()
+    _load()
+    assert socket.getdefaulttimeout() == before
+
+
+def test_main_applies_deploy_requests_timeout_patch(monkeypatch, capsys):
+    # same mechanism and time limits as deploy.py: the (connect, read)
+    # requests patch must be applied at call time inside main()
+    _env(monkeypatch)
+    _fake_sdk(monkeypatch)
+    sys.path.insert(0, os.path.join(_ROOT, "scripts"))
+    import deploy
+
+    calls = []
+    monkeypatch.setattr(deploy, "_patch_requests_timeout", lambda: calls.append(1))
+    assert _load().main() == 0
+    assert calls, "main() must apply deploy._patch_requests_timeout()"
+    assert "Preflight OK" in capsys.readouterr().out
