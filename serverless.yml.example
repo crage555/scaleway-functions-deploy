@@ -25,7 +25,11 @@ provider:
 
 package:
   patterns:
-    # Keep the deployment package small — exclude EVERYTHING unnecessary:
+    # Keep the deployment package small — exclude EVERYTHING unnecessary.
+    # Entries WITHOUT a leading '!' are also supported: they form an
+    # allowlist (only matching repo paths are packed, like the official
+    # serverless plugin). Bundles (DEPLOY_BUNDLES) are unaffected by the
+    # allowlist — only by these excludes.
     - "!node_modules/**"
     - "!.git/**"
     - "!**/__pycache__/**"
