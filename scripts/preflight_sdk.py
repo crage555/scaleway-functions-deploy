@@ -97,17 +97,30 @@ def main():
             "deploy will fail if it does not exist"
         )
     else:
-        fns = api.list_functions(namespace_id=ns.id, region=region, page_size=1)
+        # page_size=100 (single page): enough for every realistic namespace;
+        # beyond that, the probe is still valid — it just picks the
+        # deterministic minimum of the first page
+        fns = api.list_functions(namespace_id=ns.id, region=region, page_size=100)
         if fns.functions:
-            first = fns.functions[0]
+            # deterministic target instead of "whatever the list returns
+            # first" — the probe names its function in every message, so the
+            # same function is probed on every run and the log is reproducible
+            probe = min(fns.functions, key=lambda f: str(getattr(f, "name", "")))
+            # update_function is PATCH semantics: ONLY fields present in the
+            # request body are changed. With no config fields sent and
+            # redeploy=False this is a pure write-permission probe — no config
+            # change, no rebuild of the production function. If the API were
+            # full-replacement, this call would reset the function's config
+            # (the review's issue 4) — do not add fields here without
+            # re-establishing that this holds.
             try:
-                api.update_function(function_id=first.id, region=region, redeploy=False)
+                api.update_function(function_id=probe.id, region=region, redeploy=False)
             except Exception as e:
                 code = getattr(e, "status_code", None)
                 if code == 403:
                     print(
                         f"::error::write permission missing on namespace '{ns_name}' "
-                        f"(403 on no-op update_function of '{first.name}') — attach a "
+                        f"(403 on no-op update_function of '{probe.name}') — attach a "
                         "write-level Functions permission set (e.g. FunctionsFullAccess) "
                         "scoped to this namespace resource"
                     )
@@ -117,7 +130,7 @@ def main():
                 )
                 return 1
             print(
-                f"write probe OK on '{first.name}' (no-op update_function, redeploy=false)"
+                f"write probe OK on '{probe.name}' (no-op update_function, redeploy=false)"
             )
         else:
             print(
