@@ -646,8 +646,7 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
                     fn = fut.result()  # call errors are collected, not raised
                 except Exception as exc:
                     round_failed.append(
-                        f"{name}{_fid_suf(fid)}: "
-                        f"{type(exc).__name__}: {exc}"
+                        f"{name}{_fid_suf(fid)}: {type(exc).__name__}: {exc}"
                     )
                     continue
                 status = str(getattr(fn, "status", ""))
@@ -672,8 +671,7 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
             # every failure of the round, then the hard abort
             raise RuntimeError(
                 "deploy failed for "
-                f"{len(round_failed)} function(s): "
-                + "; ".join(sorted(round_failed))
+                f"{len(round_failed)} function(s): " + "; ".join(sorted(round_failed))
             )
         if not pending or time.monotonic() >= end:
             break
