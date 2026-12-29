@@ -1,6 +1,6 @@
 # Test-only tooling (pytest + ruff), hash-pinned like the deploy SDK tree.
 # Installed in .github/workflows/test.yml with --require-hashes.
-# Regenerate: pip download pytest==9.2.0 ruff==0.17.7 -d /tmp/wheels && pip hash /tmp/wheels/*
+# Regenerate: pip download pytest==9.2.0 ruff==0.17.8 -d /tmp/wheels && pip hash /tmp/wheels/*
 
 iniconfig==2.3.1 \
     --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7
@@ -12,5 +12,5 @@ pygments==2.21.0 \
     --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9
 pytest==9.2.0 \
     --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588
-ruff==0.17.7 \
-    --hash=sha256:2efb76d650e55ea77211887e8ebfad1ba419e289fe17ec2db543bdc07553489f
+ruff==0.17.8 \
+    --hash=sha256:c7bd5ecaa7d7546b337e0219be60a935b1bb9ef390fa337c7879b691bc022824
