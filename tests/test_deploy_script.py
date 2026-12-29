@@ -1621,3 +1621,68 @@ def test_build_zip_allowlist_does_not_apply_to_bundle_files(tmp_path, monkeypatc
     ).namelist()
     assert "handler.py" in names  # repo: allowlist applies
     assert "scw_mcp/__init__.py" in names  # bundle: allowlist does NOT apply
+
+
+def test_patch_requests_timeout_injects_pair(monkeypatch):
+    # review issue 2: the patched requests.request must inject the
+    # (connect, read) timeout pair — the SDK core calls it without one
+    fake = types.SimpleNamespace(request=lambda method=None, url=None, **kw: kw)
+    monkeypatch.setitem(sys.modules, "requests", fake)
+    deploy._patch_requests_timeout()
+    kw = fake.request(method="GET", url="https://api.example")
+    assert kw["timeout"] == (deploy.CONNECT_TIMEOUT_S, deploy.READ_TIMEOUT_S)
+
+
+def test_patch_requests_timeout_is_idempotent(monkeypatch):
+    # review issue 2: make_api() may run twice in one process — a second
+    # application must not wrap the already-wrapped function again
+    fake = types.SimpleNamespace(request=lambda method=None, url=None, **kw: kw)
+    monkeypatch.setitem(sys.modules, "requests", fake)
+    deploy._patch_requests_timeout()
+    patched = fake.request
+    deploy._patch_requests_timeout()
+    assert fake.request is patched  # no second wrapper stacked
+    kw = fake.request(method="GET", url="https://api.example")
+    assert kw["timeout"] == (deploy.CONNECT_TIMEOUT_S, deploy.READ_TIMEOUT_S)
+
+
+def test_call_api_deadline_stops_retries(monkeypatch):
+    # review issue 9: once the deadline has passed, a retryable error
+    # propagates immediately instead of running the full retry+backoff set
+    import time
+
+    monkeypatch.setattr(deploy.time, "sleep", lambda s: None)
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        raise OSError("transient")
+
+    with pytest.raises(OSError):
+        deploy.call_api(flaky)
+    assert len(calls) == deploy.MAX_ATTEMPTS  # no deadline -> full retry set
+
+    calls.clear()
+    with pytest.raises(OSError):
+        deploy.call_api(flaky, deadline=time.monotonic() - 1)
+    assert len(calls) == 1  # deadline over -> no further attempt started
+
+
+def test_wait_all_ready_passes_deadline_to_polls(monkeypatch):
+    # review issue 9: the overall deadline must reach the individual poll
+    # calls, not just be checked between rounds
+    import time
+
+    monkeypatch.setattr(deploy.time, "sleep", lambda s: None)
+    api = _FakeApi()
+    seen = []
+    orig = deploy.call_api
+
+    def recording(fn, **kw):
+        seen.append(kw.pop("deadline", None))
+        return orig(fn, **kw)
+
+    monkeypatch.setattr(deploy, "call_api", recording)
+    start = time.monotonic()
+    deploy._wait_all_ready(api, {"fct-a": "id-a"}, "fr-par", deadline_s=60)
+    assert seen and all(d is not None and d >= start + 59 for d in seen)
