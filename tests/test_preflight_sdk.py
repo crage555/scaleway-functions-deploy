@@ -176,3 +176,15 @@ def test_main_applies_deploy_requests_timeout_patch(monkeypatch, capsys):
     assert _load().main() == 0
     assert calls, "main() must apply deploy._patch_requests_timeout()"
     assert "Preflight OK" in capsys.readouterr().out
+
+
+def test_write_probe_targets_deterministic_function(monkeypatch, capsys):
+    # review issue 4: the write probe must not hit "whatever the list returns
+    # first" — the target is the lexicographic minimum and is NAMED in the log,
+    # so every run probes the same function reproducibly
+    _env(monkeypatch)
+    _fake_sdk(monkeypatch, functions=("fct-z", "fct-a", "fct-m"))
+    assert _load().main() == 0
+    out = capsys.readouterr().out
+    assert "write probe OK on 'fct-a'" in out
+    assert "'fct-z'" not in out and "'fct-m'" not in out

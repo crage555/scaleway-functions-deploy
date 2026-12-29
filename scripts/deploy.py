@@ -813,6 +813,14 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                             " — will be set after build"
                         )
                         skipped_base_url.add(name)
+                # update_function is PATCH semantics: ONLY fields present in
+                # the request body are changed. This line carries the safety
+                # of the DEPLOY_SET_PUBLIC_BASE_URL=0 opt-out: with it,
+                # environment_variables is deliberately NOT sent and the
+                # function's existing env vars stay untouched (a
+                # full-replacement API would wipe them on every deploy) —
+                # review issue 6. Same guarantee underpins the write probe in
+                # preflight_sdk.py (issue 4).
                 call_api(api.update_function, function_id=fid, region=region, **attrs)
                 _log(f"update {name}{_fid_suf(fid)}")
             else:
