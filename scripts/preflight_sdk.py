@@ -82,6 +82,23 @@ def main():
     # at update_function with 403 — probe the write permission now with a no-op
     # update (redeploy=False, no config change) on the first function.
     ns_name = os.environ.get("NS_NAME", "")
+    if not ns_name:
+        # review round 5 (point 4): an unset NS_NAME must not fail the
+        # preflight while the deploy would work — fall back to the SAME
+        # source the deploy uses (service: via the shared parser)
+        try:
+            with open(deploy.YML, encoding="utf-8") as f:
+                ns_name = str(deploy.parse_serverless_yml(f.read())["service"] or "")
+            if ns_name:
+                print(f"NS_NAME unset — using service: '{ns_name}' from {deploy.YML}")
+        except OSError:
+            ns_name = ""
+    if not ns_name:
+        print(
+            "::error::no namespace to check — set NS_NAME or provide a "
+            "serverless.yml with service: (DEPLOY_YML)"
+        )
+        return 1
     ns = next(
         (n for n in ns_resp.namespaces if getattr(n, "name", "") == ns_name), None
     )

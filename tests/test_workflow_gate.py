@@ -313,3 +313,12 @@ def test_workflow_extracts_fields_via_the_deploy_parser():
     resolve = yml.index("- name: Resolve namespace + region")
     install = yml.index("- name: Install Scaleway Python SDK")
     assert install < resolve, "resolve must run after the (PyYAML-providing) install"
+
+
+def test_workflow_passes_the_resolved_namespace_to_the_deploy():
+    # review round 5 (point 4): preflight and deploy must use the SAME
+    # resolved name — the deploy step receives it via DEPLOY_NAMESPACE
+    assert "DEPLOY_NAMESPACE: ${{ env.NS_NAME }}" in WORKFLOW, (
+        "the deploy step must consume the resolved name (input override or "
+        "service:), not re-derive it from the yml"
+    )
