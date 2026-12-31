@@ -1,6 +1,14 @@
 # Blocking lint gate in CI (.github/workflows/test.yml): hard errors + security rules.
 # E9/F = syntax + pyflakes (undefined names, unused imports)
 # S    = bandit (security), B = bugbear, RUF = ruff's own rules
+#
+# Root pins (review round 5, point 5): line-length is the default MOST likely
+# to drift in a future ruff release — pinned explicitly. target-version is
+# pinned to the CI's Python (3.12, .github/workflows/test.yml); without it
+# ruff guesses from pyproject/requires-python, which this repo has none of.
+line-length = 88
+target-version = "py312"
+
 [lint]
 select = ["E9", "F", "S", "B", "RUF"]
 

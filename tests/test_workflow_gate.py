@@ -322,3 +322,12 @@ def test_workflow_passes_the_resolved_namespace_to_the_deploy():
         "the deploy step must consume the resolved name (input override or "
         "service:), not re-derive it from the yml"
     )
+
+
+def test_ruff_pins_line_length_and_target_version():
+    # review round 5, point 5: line-length and target-version must be pinned —
+    # line-length is the default most likely to drift, and the target version
+    # must match the CI's Python instead of being guessed
+    ruff = open(os.path.join(_ROOT, "ruff.toml"), encoding="utf-8").read()
+    assert "line-length = 88" in ruff
+    assert 'target-version = "py312"' in ruff
