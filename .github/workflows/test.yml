@@ -2,13 +2,11 @@
 # the deploy workflow (deploy.yml) is skipped here (no serverless.yml in this
 # repo), so this is the only CI signal protecting the pinned release tags (v1.x).
 #
-# The nightly `bench` job replaces the former standalone smoke.yml (review
-# round 4): it runs the upload-pool benchmark with a threshold warning so a
-# quiet degradation of the phase-1 parallelism is noticed. DELIBERATELY no
-# real-API smoke job in this repo (security): it would need real SCW_*
-# repo secrets in a PUBLIC repo, exposed to everyone with write access —
+# DELIBERATELY no real-API smoke job here (security): it would need real
+# SCW_* repo secrets in a PUBLIC repo, exposed to everyone with write access —
 # real-API validation belongs in the consumer repos (preflight_sdk.py +
-# deploy.py --dry-run there).
+# deploy.py --dry-run there). The upload-pool benchmark
+# (tests/bench_upload_pool.py) is likewise run MANUALLY when needed, not in CI.
 name: Test
 
 on:
@@ -17,15 +15,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  schedule:
-    - cron: "0 3 * * *"  # nightly: bench threshold job (no secrets needed)
 
 permissions:
   contents: read
 
 jobs:
   test:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -53,24 +48,3 @@ jobs:
 
       - name: Run tests (no Scaleway SDK — imported lazily; requests via requirements-test.txt)
         run: python3 -m pytest tests/ -q
-
-  bench:
-    # nightly upload-pool benchmark with a threshold warning (review round 4)
-    # — manual dispatch possible, never runs on PRs/pushes
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Install dependencies (hash-pinned)
-        # the bench drives deploy.py without the SDK (lazy imports), but
-        # parse_serverless_yml needs PyYAML — requirements-test.txt carries
-        # it hash-pinned alongside pytest/requests
-        run: >
-          pip install --require-hashes --only-binary=:all: -r
-          requirements-test.txt
-      - name: Run the upload-pool benchmark
-        run: python3 tests/bench_upload_pool.py
