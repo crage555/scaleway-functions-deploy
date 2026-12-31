@@ -17,6 +17,7 @@ _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 N_FUNCS = 10
 UPLOAD_S = 0.4  # simulated upload latency per function (zip_size / bandwidth)
+BENCH_MIN_SPEEDUP = 2.0  # pool=4 must at least double phase-1 throughput
 
 YML = (
     "service: ns-bench\n"
@@ -30,18 +31,24 @@ YML = (
 
 
 def _import_deploy_with_bench_yml():
-    """Point deploy at the bench yml via its DEPLOY_YML interface (review
-    issue 12) — previously this benchmark overwrote deploy.YML, coupling it
-    to an implementation detail. deploy reads DEPLOY_YML at import time, so
-    the env var must be set before the import."""
+    """Point deploy at the bench yml via its DEPLOY_YML/DEPLOY_ROOT interface
+    (review issue 12) — previously this benchmark overwrote deploy.YML,
+    coupling it to an implementation detail. deploy reads both at import
+    time, so they must be set before the import. The scratch ROOT contains
+    the declared handler files so the handler-in-zip check passes."""
+    root = tempfile.mkdtemp(prefix="bench-root-")
     fd, yml = tempfile.mkstemp(suffix=".yml", prefix="bench-serverless-")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(YML)
+    os.makedirs(os.path.join(root, "h"), exist_ok=True)
+    with open(os.path.join(root, "h", "handler.py"), "w", encoding="utf-8") as f:
+        f.write("def handle(event, context):\n    return {}\n")
     os.environ["DEPLOY_YML"] = yml
+    os.environ["DEPLOY_ROOT"] = root
     sys.path.insert(0, os.path.join(_ROOT, "scripts"))
     import deploy
 
-    return deploy, yml
+    return deploy, yml, root
 
 
 class BenchApi:
@@ -100,16 +107,30 @@ def run_pool(deploy, pool):
 
 
 def main():
-    deploy, yml = _import_deploy_with_bench_yml()
+    deploy, yml, root = _import_deploy_with_bench_yml()
     try:
         print(f"benchmark: {N_FUNCS} functions, {UPLOAD_S}s simulated upload each")
         print(f"{'pool':>6} {'phase-1 wall time':>20} {'speedup vs serial':>20}")
         serial = run_pool(deploy, 1)
+        speedups = {}
         for pool in (1, 2, 4, 8, 16):
             dt = serial if pool == 1 else run_pool(deploy, pool)
+            speedups[pool] = serial / dt
             print(f"{pool:>6} {dt:>18.2f}s {serial / dt:>19.2f}x")
+        # review round 4: threshold warning for the nightly CI job — if the
+        # pool stops delivering parallelism, phase 1 quietly degrades toward
+        # serial wall time
+        if speedups.get(4, 0) < BENCH_MIN_SPEEDUP:
+            print(
+                f"::warning::upload pool benchmark degraded: pool=4 speedup "
+                f"{speedups[4]:.2f}x < {BENCH_MIN_SPEEDUP}x — check thread pool "
+                "contention or regressions in _deploy_one"
+            )
     finally:
         os.unlink(yml)
+        import shutil
+
+        shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == "__main__":
