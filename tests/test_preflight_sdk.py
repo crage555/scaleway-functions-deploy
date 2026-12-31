@@ -252,3 +252,28 @@ def test_transient_5xx_is_retried(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "retry 1/3" in out  # call_api retried the transient 503
     assert "Preflight OK" in out
+
+
+def test_ns_name_unset_falls_back_to_service_from_yml(monkeypatch, capsys, tmp_path):
+    # review round 5 (point 4): unset NS_NAME must not fail the preflight —
+    # fall back to the same source the deploy uses (service:)
+    _env(monkeypatch)
+    monkeypatch.delenv("NS_NAME")
+    _fake_sdk(monkeypatch)
+    yml = tmp_path / "serverless.yml"
+    yml.write_text("service: ns-test\nprovider:\n  runtime: python314\n")
+    monkeypatch.setattr(deploy, "YML", str(yml))
+    assert _load().main() == 0
+    out = capsys.readouterr().out
+    assert "using service: 'ns-test'" in out
+    assert "write probe OK on 'fct-a'" in out  # probe ran against the right ns
+
+
+def test_ns_name_unset_without_yml_fails_clearly(monkeypatch, capsys, tmp_path):
+    _env(monkeypatch)
+    monkeypatch.delenv("NS_NAME")
+    _fake_sdk(monkeypatch)
+    monkeypatch.setattr(deploy, "YML", str(tmp_path / "does-not-exist.yml"))
+    assert _load().main() == 1
+    out = capsys.readouterr().out
+    assert "::error::" in out and "no namespace to check" in out

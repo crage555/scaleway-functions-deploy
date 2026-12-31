@@ -273,6 +273,9 @@ jobs:
           SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
           SCW_DEFAULT_REGION: ${{ env.NS_REGION }}
           DEPLOY_ROOT: ${{ github.workspace }}
+          # review round 5 (point 4): preflight and deploy use the SAME
+          # resolved name (input override or service:) — one source
+          DEPLOY_NAMESPACE: ${{ env.NS_NAME }}
           DEPLOY_BUNDLES: ${{ inputs.bundle }}
           DEPLOY_UPLOAD_CONCURRENCY: ${{ inputs.upload_concurrency }}
           DEPLOY_SET_PUBLIC_BASE_URL: ${{ inputs.set_public_base_url }}

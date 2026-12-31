@@ -888,7 +888,12 @@ def deploy(prune=False, api=None, client=None, put_zip=None, dry_run=False):
             "by this deploy (applied provider keys: runtime, scwRegion, env, "
             "memoryLimit, minScale, maxScale, timeout, privacy, httpOption, sandbox)"
         )
-    region, ns_name = cfg["region"], cfg["service"]
+    region = cfg["region"]
+    # review round 5 (point 4): ONE source for the namespace — the workflow
+    # resolves the name once (input override or service:) and passes it via
+    # DEPLOY_NAMESPACE, so preflight and deploy can never check/deploy two
+    # different names. Fallback: service: from the yml, as before.
+    ns_name = os.environ.get("DEPLOY_NAMESPACE") or cfg["service"]
     # validate + fetch bundles BEFORE any Scaleway API call (fail fast on a broken
     # spec before anything happens to the namespace)
     bundles = parse_bundles(BUNDLE_SPEC)

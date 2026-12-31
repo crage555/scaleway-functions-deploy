@@ -2085,3 +2085,15 @@ def test_print_field_uses_the_same_parser_as_deploy(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["deploy.py", "--field", "nope"])
     assert deploy.main() == 2
     assert "unknown --field" in capsys.readouterr().err
+
+
+def test_deploy_honors_deploy_namespace_override(monkeypatch):
+    # review round 5 (point 4): the workflow input `namespace` resolves to
+    # DEPLOY_NAMESPACE — the deploy must use the SAME name the preflight
+    # checked, not silently fall back to service:
+    _cfg_from_text(monkeypatch, TEST_YML)  # service: ns-test
+    monkeypatch.setenv("DEPLOY_NAMESPACE", "ns-override")
+    api = _FakeApi()
+    _run_deploy(api)
+    ns_calls = [c for m, c in api.calls if m == "list_namespaces"]
+    assert ns_calls and ns_calls[0]["name"] == "ns-override"
