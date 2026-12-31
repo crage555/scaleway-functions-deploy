@@ -11,7 +11,8 @@ official CLI flow (`scw function deploy`, scaleway-cli custom_deploy.go):
 
 Why SDK instead of the scw CLI binary: the CLI's first API call hung in CI for a
 variable 2.5-27 min. The SDK core calls requests
-WITHOUT a timeout (scaleway_core/api.py) — we patch requests.request with a fixed
+WITHOUT a timeout (scaleway_core/api.py) — we patch requests.request AND
+requests.Session.request with a fixed
 (connect, read) timeout and add our own retry with backoff (call_api). Every HTTP
 call is therefore deterministically bounded.
 
@@ -515,21 +516,33 @@ def call_api(fn, *args, deadline=None, **kwargs):
 
 
 def _patch_requests_timeout():
-    """SDK core calls requests.request() WITHOUT a timeout (scaleway_core/api.py) —
-    we inject (connect, read), otherwise a call hangs forever (the scw-CLI problem).
-    Idempotent: make_api() may run more than once in a process (e.g. tests),
-    and re-wrapping the already-wrapped function would stack wrappers."""
+    """The SDK core calls requests.request() WITHOUT a timeout
+    (scaleway_core/api.py) — we inject (connect, read), otherwise a call hangs
+    forever (the scw-CLI problem).
+
+    Coverage: requests.request is only ONE entry point. requests.get/post and
+    every Session user funnel into Session.request (requests.api.request builds
+    a Session and calls session.request), so we patch Session.request as well —
+    together the two cover all SDK call paths, present and future. setdefault
+    keeps a double pass through both wrappers harmless. Idempotent: make_api()
+    may run more than once in a process, and re-wrapping would stack wrappers."""
     import requests
 
     if getattr(requests, "_scw_timeout_patched", False):
         return
-    orig = requests.request
+    orig_request = requests.request
+    orig_session_request = requests.Session.request
 
     def _wrapped(method, url, **kwargs):
         kwargs.setdefault("timeout", (CONNECT_TIMEOUT_S, READ_TIMEOUT_S))
-        return orig(method, url, **kwargs)
+        return orig_request(method, url, **kwargs)
+
+    def _wrapped_session(self, method, url, **kwargs):
+        kwargs.setdefault("timeout", (CONNECT_TIMEOUT_S, READ_TIMEOUT_S))
+        return orig_session_request(self, method, url, **kwargs)
 
     requests.request = _wrapped
+    requests.Session.request = _wrapped_session
     requests._scw_timeout_patched = True  # guard against double application
 
 
@@ -788,6 +801,23 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
     try:
         _log(f"zip: {build_zip(cfg, zip_path, bundles)} files -> {zip_path}")
         size = os.path.getsize(zip_path)
+
+        # review follow-up: with positive package.patterns (allowlist) a
+        # handler path can fall out of the zip — the function would build
+        # nothing and fail to boot. Check every declared handler against the
+        # zip CONTENTS before touching the namespace.
+        with zipfile.ZipFile(zip_path) as z:
+            zip_names = set(z.namelist())
+        for name, fn in cfg["functions"].items():
+            handler = str(fn["handler"])
+            handler_file = f"{handler.rsplit('.', 1)[0]}.py"
+            if handler_file not in zip_names:
+                raise RuntimeError(
+                    f"function '{name}': handler file '{handler_file}' is NOT in "
+                    "the zip — check package.patterns: entries without '!' form "
+                    "an allowlist, and the handler path must match one of them "
+                    "(excludes and ALWAYS_EXCLUDED apply on top)"
+                )
 
         by_name = {}
         domain_by_name = {}  # issue #41: public domain per function (not a secret)

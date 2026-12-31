@@ -40,5 +40,5 @@ jobs:
           ruff check scripts tests
           ruff format --check scripts tests
 
-      - name: Run tests (stdlib only — the Scaleway SDK is imported lazily)
+      - name: Run tests (no Scaleway SDK — imported lazily; requests via requirements-test.txt)
         run: python3 -m pytest tests/ -q
