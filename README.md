@@ -392,8 +392,9 @@ IDs, access keys, or real domain names. Use generic placeholders in examples
 (`owner/repo@<40-char-commit-sha>`, `shared_pkg/`, `<namespace>`). When in doubt,
 scrub before pushing — issues #41–#48 were sanitized accordingly.
 
-**No real-API smoke test in this repo, by design.** CI (`test.yml` — tests on
-every PR/push plus a nightly `bench` job) runs on fakes and synthetic data only. A check against the real Scaleway API
+**No real-API smoke test in this repo, by design.** CI (`test.yml`) runs on
+fakes and synthetic data only; the upload-pool benchmark
+(`tests/bench_upload_pool.py`) is run manually when needed, not in CI. A check against the real Scaleway API
 would need real `SCW_*` credentials — in a public repo, repo secrets are
 exposed to everyone with write access, and the preflight write probe would even
 require write access to a production namespace. Real-API validation therefore
