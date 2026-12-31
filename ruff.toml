@@ -13,6 +13,13 @@ select = ["E9", "F", "S", "B", "RUF"]
 ignore = ["S310", "S603", "S607"]
 
 [lint.per-file-ignores]
-# Tests: asserts are fine, open() without a context manager is fine in fixtures,
-# hardcoded test tokens are fixtures, not real secrets
-"tests/**" = ["S101", "S105", "S106", "SIM115"]
+# Tests: asserts are fine, hardcoded test tokens are fixtures, not real
+# secrets (SIM115 removed: SIM is not in select — issue #97)
+"tests/**" = ["S101", "S105", "S106"]
+
+# Explicit [format] settings (issue #97): pin the effective defaults so a
+# future ruff default change cannot silently reformat CI-checked files.
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"

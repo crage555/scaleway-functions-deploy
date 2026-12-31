@@ -5,3 +5,12 @@ __pycache__/
 .bundle-work/
 .pytest_cache/
 .ruff_cache/
+# secret files never enter the repo (issue #97) — mirrors ALWAYS_EXCLUDED in
+# scripts/deploy.py, which keeps them out of the zip; git must not take them in
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
