@@ -2,8 +2,9 @@
 
 Deploy runs via the official Scaleway Python SDK (FunctionV1Beta1API); the SDK
 imports in deploy.py are lazy, so these tests run without the SDK installed
-(the CI test job installs only pytest). The API flow is tested with a FakeApi
-(create/update/upload/redeploy/wait/prune).
+(the CI test job installs pytest, PyYAML and requests — the last one for the
+real-hanging-request timeout test; see requirements-test.txt). The API flow is
+tested with a FakeApi (create/update/upload/redeploy/wait/prune).
 """
 
 import os
@@ -35,6 +36,19 @@ def _cfg_from_text(monkeypatch, text):
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
     monkeypatch.setattr(deploy, "YML", path)
+    # the deploy checks every declared handler against the zip CONTENTS —
+    # point ROOT at a scratch dir containing the declared handler files so
+    # flow tests exercise the check against a consistent zip
+    root = tempfile.mkdtemp(prefix="test-root-")
+    monkeypatch.setattr(deploy, "ROOT", root)
+    for fn in deploy.parse_serverless_yml(text)["functions"].values():
+        if not fn.get("handler"):  # invalid-config tests omit it on purpose
+            continue
+        mod = str(fn["handler"]).rsplit(".", 1)[0]
+        hp = os.path.join(root, f"{mod}.py")
+        os.makedirs(os.path.dirname(hp) or root, exist_ok=True)
+        with open(hp, "w", encoding="utf-8") as f:
+            f.write("def handle(event, context):\n    return {}\n")
     return path
 
 
@@ -912,6 +926,13 @@ def test_call_api_gives_up_after_max_attempts(monkeypatch):
 
 def test_patch_requests_timeout_injects_default(monkeypatch):
     # SDK core calls requests.request() without a timeout — the patch must set (connect, read)
+    class _Sess:
+        def request(self, method, url, **kwargs):
+            seen.clear()
+            seen.update(kwargs)
+            seen["method"] = method
+            return "resp"
+
     fake = types.ModuleType("requests")
     seen = {}
 
@@ -922,6 +943,7 @@ def test_patch_requests_timeout_injects_default(monkeypatch):
         return "resp"
 
     fake.request = fake_request
+    fake.Session = _Sess
     monkeypatch.setitem(sys.modules, "requests", fake)
     deploy._patch_requests_timeout()
     assert fake.request("GET", "https://api.scaleway.com/x") == "resp"
@@ -1644,26 +1666,83 @@ def test_build_zip_allowlist_does_not_apply_to_bundle_files(tmp_path, monkeypatc
 
 
 def test_patch_requests_timeout_injects_pair(monkeypatch):
-    # review issue 2: the patched requests.request must inject the
-    # (connect, read) timeout pair — the SDK core calls it without one
-    fake = types.SimpleNamespace(request=lambda method=None, url=None, **kw: kw)
+    # review issue 2: the patched entry points must inject the (connect,
+    # read) timeout pair — requests.request (SDK core) AND Session.request
+    # (the funnel for requests.get/post and every session user)
+    class _Sess:
+        def request(self, method, url, **kw):
+            return kw
+
+    fake = types.SimpleNamespace(
+        request=lambda method=None, url=None, **kw: kw, Session=_Sess
+    )
     monkeypatch.setitem(sys.modules, "requests", fake)
     deploy._patch_requests_timeout()
     kw = fake.request(method="GET", url="https://api.example")
     assert kw["timeout"] == (deploy.CONNECT_TIMEOUT_S, deploy.READ_TIMEOUT_S)
+    kw2 = fake.Session().request("GET", "https://api.example")
+    assert kw2["timeout"] == (deploy.CONNECT_TIMEOUT_S, deploy.READ_TIMEOUT_S)
 
 
 def test_patch_requests_timeout_is_idempotent(monkeypatch):
     # review issue 2: make_api() may run twice in one process — a second
-    # application must not wrap the already-wrapped function again
-    fake = types.SimpleNamespace(request=lambda method=None, url=None, **kw: kw)
+    # application must not wrap the already-wrapped functions again
+    class _Sess:
+        def request(self, method, url, **kw):
+            return kw
+
+    fake = types.SimpleNamespace(
+        request=lambda method=None, url=None, **kw: kw, Session=_Sess
+    )
     monkeypatch.setitem(sys.modules, "requests", fake)
     deploy._patch_requests_timeout()
-    patched = fake.request
+    patched_request = fake.request
+    patched_session_request = fake.Session.request
     deploy._patch_requests_timeout()
-    assert fake.request is patched  # no second wrapper stacked
-    kw = fake.request(method="GET", url="https://api.example")
+    assert fake.request is patched_request  # no second wrapper stacked
+    assert fake.Session.request is patched_session_request
+    kw = fake.Session().request("GET", "https://api.example")
     assert kw["timeout"] == (deploy.CONNECT_TIMEOUT_S, deploy.READ_TIMEOUT_S)
+
+
+def test_patch_requests_timeout_bounds_hanging_call(monkeypatch):
+    # review follow-up: a REAL hanging request through requests.get — the
+    # path the old patch did NOT cover (requests.api.request -> Session.request).
+    # The server accepts and never responds; the call must abort at the
+    # injected read timeout instead of hanging forever.
+    import socket
+    import threading
+    import time as _time
+
+    import requests as rq
+
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+
+    def hold():
+        _conn, _ = srv.accept()  # accept, then never respond (keeps it open)
+        _time.sleep(10)
+
+    threading.Thread(target=hold, daemon=True).start()
+
+    monkeypatch.setattr(deploy, "CONNECT_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(deploy, "READ_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(rq, "_scw_timeout_patched", False, raising=False)
+    orig_request = rq.request
+    orig_session_request = rq.Session.request
+    try:
+        deploy._patch_requests_timeout()
+        t0 = _time.monotonic()
+        with pytest.raises(rq.exceptions.Timeout):
+            rq.get(f"http://127.0.0.1:{port}/")  # noqa: S113 — no timeout ON PURPOSE: the patch under test injects it
+        assert _time.monotonic() - t0 < 5  # aborted at the timeout, not hung
+    finally:
+        rq.request = orig_request
+        rq.Session.request = orig_session_request
+        rq._scw_timeout_patched = False
+        srv.close()
 
 
 def test_call_api_deadline_stops_retries(monkeypatch):
@@ -1751,3 +1830,23 @@ def test_validate_cfg_rejects_bad_timeout(monkeypatch):
     )
     with pytest.raises(RuntimeError, match=r"fct-c.*timeout.*got 90"):
         deploy._validate_cfg(deploy.parse_serverless_yml(open(deploy.YML).read()))
+
+
+def test_deploy_fails_when_handler_missing_from_zip(monkeypatch):
+    # review follow-up (allowlist risk): positive package.patterns can drop
+    # the handler file from the zip — the deploy must fail BEFORE touching
+    # the namespace, not ship a function that cannot boot
+    _cfg_from_text(
+        monkeypatch,
+        TEST_YML.replace('    - "!scripts/**"', '    - "src/**"'),  # allowlist
+    )
+    api = _FakeApi()
+    with pytest.raises(RuntimeError, match=r"fct-a.*a/handler\.py.*allowlist"):
+        _run_deploy(api)
+    # the read-only pre-zip calls (runtimes, namespaces) happen; nothing
+    # may have WRITTEN to or configured the namespace
+    assert not [
+        c
+        for m, c in api.calls
+        if m not in ("list_function_runtimes", "list_namespaces", "list_functions")
+    ]
