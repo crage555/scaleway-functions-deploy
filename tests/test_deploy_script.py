@@ -1970,3 +1970,118 @@ def test_dry_run_prints_plan_without_writes(monkeypatch, capsys):
     assert "plan: update fct-a" in out
     assert "plan: create fct-b" in out
     assert "no changes were made" in out
+
+
+def test_provider_level_defaults_are_applied():
+    # review round 5: provider-level defaults (official plugin semantics) —
+    # a provider: timeout: 120s must reach every function without one
+    cfg = deploy.parse_serverless_yml(
+        "service: ns-x\n"
+        "provider:\n"
+        "  name: scaleway\n"
+        "  runtime: python314\n"
+        "  timeout: 120s\n"
+        "  memoryLimit: 512\n"
+        "  privacy: private\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a.handle\n"
+        "  fct-b:\n"
+        "    handler: b.handle\n"
+        "    timeout: 90s\n"
+        "    privacy: public\n"
+    )
+    a = deploy._attrs(cfg["functions"]["fct-a"], cfg)
+    b = deploy._attrs(cfg["functions"]["fct-b"], cfg)
+    assert a["timeout"] == "120s" and a["memory_limit"] == 512
+    assert a["privacy"] == "private"
+    # function level overrides the provider default
+    assert b["timeout"] == "90s" and b["privacy"] == "public"
+    assert b["memory_limit"] == 512  # not overridden -> provider value
+
+
+def test_provider_default_does_not_override_function_zero(monkeypatch):
+    # a function-level minScale: 0 must NOT fall through to a provider-level
+    # 1 — resolution is None-checked, not truthiness-checked
+    cfg = deploy.parse_serverless_yml(
+        "service: ns-x\n"
+        "provider:\n"
+        "  runtime: python314\n"
+        "  minScale: 1\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a.handle\n"
+        "    minScale: 0\n"
+    )
+    assert deploy._attrs(cfg["functions"]["fct-a"], cfg)["min_scale"] == 0
+
+
+def test_unknown_provider_key_warns(monkeypatch, capsys):
+    # review round 5: like env:, anything unknown in provider: must not
+    # disappear silently
+    _cfg_from_text(
+        monkeypatch,
+        "service: ns-x\n"
+        "provider:\n"
+        "  runtime: python314\n"
+        "  somethingExotic: yes\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a/handler.handle\n",
+    )
+    api = _FakeApi()
+    monkeypatch.setenv("DEPLOY_SET_PUBLIC_BASE_URL", "0")
+    deploy.deploy(
+        api=api, client=SimpleNamespace(secret_key="sk"), put_zip=lambda *a: None
+    )
+    out = capsys.readouterr().out
+    assert "::warning::" in out and "somethingExotic" in out
+
+
+def test_provider_level_values_are_validated(monkeypatch):
+    # a bad provider-level default must fail validation, not mid-deploy
+    _cfg_from_text(
+        monkeypatch,
+        "service: ns-x\n"
+        "provider:\n"
+        "  runtime: python314\n"
+        "  timeout: 400s\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a/handler.handle\n",
+    )
+    cfg = deploy.parse_serverless_yml(open(deploy.YML, encoding="utf-8").read())
+    with pytest.raises(RuntimeError, match=r"fct-a.*timeout.*API maximum"):
+        deploy._validate_cfg(cfg)
+
+
+def test_print_field_uses_the_same_parser_as_deploy(monkeypatch, capsys):
+    # review round 5: the workflow extracts fields via `deploy.py --field`,
+    # so quoting + inline comments resolve exactly like the deploy itself —
+    # a sed would have produced a different (broken) namespace name
+    yml = (
+        'service: "ns-x"  # quoted with a comment\n'
+        "provider:\n"
+        "  runtime: python314\n"
+        "  scwRegion: nl-ams\n"
+        "functions:\n"
+        "  fct-b:\n"
+        "    handler: b/handler.handle\n"
+        "  fct-a:\n"
+        "    handler: a/handler.handle\n"
+    )
+    _cfg_from_text(monkeypatch, yml)
+    monkeypatch.setattr(sys, "argv", ["deploy.py", "--field", "service"])
+    assert deploy.main() == 0
+    assert capsys.readouterr().out.strip() == "ns-x"
+    for field, expected in [
+        ("region", "nl-ams"),
+        ("runtime", "python314"),
+        ("functions", "fct-a,fct-b"),
+    ]:
+        monkeypatch.setattr(sys, "argv", ["deploy.py", "--field", field])
+        assert deploy.main() == 0
+        assert capsys.readouterr().out.strip() == expected
+    monkeypatch.setattr(sys, "argv", ["deploy.py", "--field", "nope"])
+    assert deploy.main() == 2
+    assert "unknown --field" in capsys.readouterr().err

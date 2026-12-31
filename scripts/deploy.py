@@ -171,6 +171,27 @@ def parse_serverless_yml(text):
         "service": doc.get("service"),
         "runtime": provider.get("runtime"),
         "region": provider.get("scwRegion") or "fr-par",
+        "provider": provider,  # review round 5: provider-level DEFAULTS for
+        # the per-function keys — the official plugin applies them, so
+        # migrants expect a provider: timeout: 120s to reach the functions
+        "provider_unknown": [
+            k
+            for k in provider
+            if k
+            not in (
+                "name",
+                "runtime",
+                "scwRegion",
+                "env",
+                "memoryLimit",
+                "minScale",
+                "maxScale",
+                "timeout",
+                "privacy",
+                "httpOption",
+                "sandbox",
+            )
+        ],
         "excludes": [],
         "includes": [],
         "functions": {},
@@ -459,7 +480,9 @@ def _validate_cfg(cfg):
     typo like memoryLimit: '256x' must fail here as a named validation error,
     not as a bare ValueError mid-deploy after the namespace was touched.
     Enum values and scale/timeout ranges are checked here too — an invalid
-    value must not surface only at the API call (review round 3)."""
+    value must not surface only at the API call (review round 3). Since
+    review round 5 the check runs on the RESOLVED values (function >
+    provider > default), so provider-level defaults are validated too."""
     if not cfg["service"]:
         raise RuntimeError("serverless.yml: 'service' (namespace name) is missing")
     for name, fn in cfg["functions"].items():
@@ -471,46 +494,64 @@ def _validate_cfg(cfg):
             )
         scales = {}
         for key in ("memoryLimit", "minScale", "maxScale"):
-            if key in fn:
-                try:
-                    scales[key] = int(fn[key])
-                except (TypeError, ValueError):
-                    raise RuntimeError(
-                        f"function '{name}': '{key}' must be an integer, got {fn[key]!r}"
-                    ) from None
-        if scales.get("maxScale", 1) < scales.get("minScale", 0):
+            val = _pick(fn, cfg, key, "0")
+            try:
+                scales[key] = int(val)
+            except (TypeError, ValueError):
+                raise RuntimeError(
+                    f"function '{name}': '{key}' must be an integer, got {val!r}"
+                ) from None
+        if scales["maxScale"] < scales["minScale"]:
             raise RuntimeError(
-                f"function '{name}': maxScale {scales.get('maxScale', 1)} is smaller "
-                f"than minScale {scales.get('minScale', 0)}"
+                f"function '{name}': maxScale {scales['maxScale']} is smaller "
+                f"than minScale {scales['minScale']}"
             )
-        privacy = fn.get("privacy", "public")
+        privacy = _pick(fn, cfg, "privacy", "public")
         if privacy not in ("public", "private"):
             raise RuntimeError(
                 f"function '{name}': 'privacy' must be 'public' or 'private', got {privacy!r}"
             )
-        http_option = fn.get("httpOption", "redirected")
+        http_option = _pick(fn, cfg, "httpOption", "redirected")
         if http_option not in ("redirected", "enabled"):
             raise RuntimeError(
                 f"function '{name}': 'httpOption' must be 'redirected' or "
                 f"'enabled', got {http_option!r}"
             )
-        sandbox = fn.get("sandbox", "v2")
+        sandbox = _pick(fn, cfg, "sandbox", "v2")
         if sandbox not in ("v1", "v2"):
             raise RuntimeError(
                 f"function '{name}': 'sandbox' must be 'v1' or 'v2', got {sandbox!r}"
             )
-        if "timeout" in fn:
-            m = re.fullmatch(r"(\d+)s", str(fn["timeout"]))
-            if not m:
-                raise RuntimeError(
-                    f"function '{name}': 'timeout' must be a duration string like "
-                    f"'60s', got {fn['timeout']!r}"
-                )
-            if not 0 < int(m.group(1)) <= TIMEOUT_MAX_S:
-                raise RuntimeError(
-                    f"function '{name}': 'timeout' must be 1-{TIMEOUT_MAX_S}s "
-                    f"(API maximum), got {fn['timeout']!r}"
-                )
+        timeout = _pick(fn, cfg, "timeout", "60s")
+        m = re.fullmatch(r"(\d+)s", str(timeout))
+        if not m:
+            raise RuntimeError(
+                f"function '{name}': 'timeout' must be a duration string like "
+                f"'60s', got {timeout!r}"
+            )
+        if not 0 < int(m.group(1)) <= TIMEOUT_MAX_S:
+            raise RuntimeError(
+                f"function '{name}': 'timeout' must be 1-{TIMEOUT_MAX_S}s "
+                f"(API maximum), got {timeout!r}"
+            )
+
+
+def _provider_default(cfg, key, default):
+    """Provider-level value or the hardcoded default (review round 5 —
+    provider-level defaults like the official serverless plugin applies)."""
+    p = cfg.get("provider") or {}
+    val = p.get(key)
+    return default if val is None else val
+
+
+def _pick(fn, cfg, key, default):
+    """Effective per-function value: function level > provider level >
+    hardcoded default. None-checked, NOT truthiness-checked — a function-level
+    minScale: 0 must not fall through to a provider-level 1."""
+    val = fn.get(key)
+    if val is not None:
+        return val
+    return _provider_default(cfg, key, default)
 
 
 def _attrs(fn, cfg):
@@ -523,14 +564,14 @@ def _attrs(fn, cfg):
     attrs = {
         "runtime": fn.get("runtime") or cfg["runtime"],
         "handler": fn["handler"],
-        "privacy": fn.get("privacy", "public"),
-        "http_option": fn.get("httpOption", "redirected"),
-        "sandbox": fn.get("sandbox", "v2"),
-        "memory_limit": int(fn.get("memoryLimit", "256")),
-        "min_scale": int(fn.get("minScale", "0")),
-        "max_scale": int(fn.get("maxScale", "1")),
-        "timeout": fn.get(
-            "timeout", "60s"
+        "privacy": _pick(fn, cfg, "privacy", "public"),
+        "http_option": _pick(fn, cfg, "httpOption", "redirected"),
+        "sandbox": _pick(fn, cfg, "sandbox", "v2"),
+        "memory_limit": int(_pick(fn, cfg, "memoryLimit", "256")),
+        "min_scale": int(_pick(fn, cfg, "minScale", "0")),
+        "max_scale": int(_pick(fn, cfg, "maxScale", "1")),
+        "timeout": _pick(
+            fn, cfg, "timeout", "60s"
         ),  # API expects a duration string '60s'/'120s'
     }
     if fn.get("description"):  # optional field
@@ -838,6 +879,15 @@ def deploy(prune=False, api=None, client=None, put_zip=None, dry_run=False):
             f"::warning::serverless.yml: env: block in '{scope}' is IGNORED by "
             "this deploy — set env vars on the Scaleway namespace in the Console"
         )
+    # review round 5: provider-level defaults ARE applied (function >
+    # provider > hardcoded) — anything else in provider: is unknown and
+    # must not disappear silently
+    for key in cfg.get("provider_unknown") or []:
+        print(
+            f"::warning::serverless.yml: unknown key 'provider: {key}' is IGNORED "
+            "by this deploy (applied provider keys: runtime, scwRegion, env, "
+            "memoryLimit, minScale, maxScale, timeout, privacy, httpOption, sandbox)"
+        )
     region, ns_name = cfg["region"], cfg["service"]
     # validate + fetch bundles BEFORE any Scaleway API call (fail fast on a broken
     # spec before anything happens to the namespace)
@@ -1107,7 +1157,40 @@ def deploy(prune=False, api=None, client=None, put_zip=None, dry_run=False):
         os.unlink(zip_path)
 
 
+def _print_field(field):
+    """Workflow seam (review round 5): extract a config field via the SAME
+    PyYAML parser the deploy itself uses — a sed on the raw yml diverges on
+    quoting and inline comments and made the preflight see a different
+    namespace than the deploy. Prints the raw value; empty string if unset.
+    Returns 0 on success, 2 on an unknown field name."""
+    with open(YML, encoding="utf-8") as f:
+        cfg = parse_serverless_yml(f.read())
+    values = {
+        "service": str(cfg["service"] or ""),
+        "region": str(cfg["region"] or ""),
+        "runtime": str(cfg["runtime"] or ""),
+        "functions": ",".join(sorted(cfg["functions"])),
+    }
+    if field not in values:
+        print(
+            f"unknown --field '{field}' (known: {', '.join(sorted(values))})",
+            file=sys.stderr,
+        )
+        return 2
+    print(values[field])
+    return 0
+
+
 def main():
+    if "--field" in sys.argv:
+        i = sys.argv.index("--field")
+        if len(sys.argv) <= i + 1:
+            print(
+                "usage: deploy.py --field service|region|runtime|functions",
+                file=sys.stderr,
+            )
+            return 2
+        return _print_field(sys.argv[i + 1])
     _log(f"deploy.py start (python {sys.version.split()[0]})")
     try:
         deploy(prune="--prune" in sys.argv, dry_run="--dry-run" in sys.argv)

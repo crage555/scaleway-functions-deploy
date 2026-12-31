@@ -201,6 +201,11 @@ jobs:
   without `!` form an allowlist — only matching repo paths are packed), and per
   function: `handler` (required), `privacy`, `httpOption`, `sandbox`,
   `memoryLimit`, `minScale`, `maxScale`, `timeout`, `description`
+- [ ] **Provider-level defaults** (`provider: memoryLimit` / `minScale` /
+  `maxScale` / `timeout` / `privacy` / `httpOption` / `sandbox`) are applied
+  like the official plugin: function level overrides provider level,
+  provider level overrides the built-in default. Unknown `provider:` keys
+  print a warning instead of disappearing silently.
 - [ ] `env:` blocks (`provider.env` or function-level, as supported by the
   official serverless plugin) are **ignored** — env/secrets live on the Scaleway
   namespace in the Console, never in the repo; the deploy prints a warning
