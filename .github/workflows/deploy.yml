@@ -136,45 +136,6 @@ jobs:
       # Inputs reach bash via env indirection, never via ${{ }} interpolation
       # in run: — a caller composing inputs from github.event data (e.g. a
       # branch name) would otherwise have a command-injection surface.
-      - name: Resolve namespace + region
-        env:
-          NS_NAME_INPUT: ${{ inputs.namespace }}
-          NS_REGION_INPUT: ${{ inputs.region }}
-        run: |
-          set -e
-          if [ ! -f serverless.yml ]; then
-            echo "::error::no serverless.yml in the caller repo ($GITHUB_REPOSITORY) — nothing to deploy"
-            exit 1
-          fi
-          NS_NAME="${NS_NAME_INPUT}"
-          NS_REGION="${NS_REGION_INPUT}"
-          if [ -z "$NS_NAME" ]; then
-            NS_NAME=$(sed -n 's/^service:[[:space:]]*//p' serverless.yml | head -1 | tr -d '[:space:]')
-          fi
-          if [ -z "$NS_REGION" ]; then
-            NS_REGION=$(sed -n 's/^[[:space:]]*scwRegion:[[:space:]]*//p' serverless.yml | head -1 | tr -d '[:space:]')
-          fi
-          if [ -z "$NS_NAME" ] || [ -z "$NS_REGION" ]; then
-            echo "::error::no namespace/region — set workflow inputs or service:/scwRegion: in serverless.yml"
-            exit 1
-          fi
-          # Machine-readable audit summary on the run page
-          NS_RUNTIME=$(sed -n 's/^[[:space:]]*runtime:[[:space:]]*//p' serverless.yml | head -1 | tr -d '[:space:]')
-          echo "NS_NAME=$NS_NAME" >> "$GITHUB_ENV"
-          echo "NS_REGION=$NS_REGION" >> "$GITHUB_ENV"
-          echo "NS_RUNTIME=$NS_RUNTIME" >> "$GITHUB_ENV"
-          echo "Deploy target: namespace $NS_NAME in region $NS_REGION"
-          FUNCTIONS=$(sed -n '/^functions:/,$p' serverless.yml | grep -E '^  [A-Za-z0-9_-]+:' | sed 's/:$//;s/^  //' | paste -sd, -)
-          {
-            echo "## Deploy preflight summary"
-            echo "- tooling: \`crage555/scaleway-functions-deploy@${{ job.workflow_sha }}\`"
-            echo "- caller repo: \`$GITHUB_REPOSITORY\`"
-            echo "- namespace: \`$NS_NAME\`"
-            echo "- region: \`$NS_REGION\`"
-            echo "- runtime: \`$NS_RUNTIME\`"
-            echo "- functions: ${FUNCTIONS:-<none declared>}"
-          } >> "$GITHUB_STEP_SUMMARY"
-
       # Official Scaleway Python SDK, pinned + sha256-hash-verified.
       # Runner-only — never in the function zip (scripts/** excluded via package.patterns).
       # pip cache keyed on the requirements file hash — the --require-hashes check
@@ -202,6 +163,52 @@ jobs:
           if [ -n "$LATEST" ] && [ "$LATEST" != "$PINNED" ]; then
             echo "::warning::scaleway-sdk-python ${LATEST} is newer than pinned ${PINNED} — bump deliberately (check delta + regenerate requirements hashes)"
           fi
+
+      # Resolve namespace/region/runtime via `deploy.py --field` — the SAME
+      # PyYAML parser the deploy itself uses (review round 5). A sed on the
+      # raw yml diverges on quoting and inline comments, making the preflight
+      # see a different namespace than the deploy. Runs AFTER the SDK install
+      # because --field needs PyYAML from requirements-deploy.txt.
+      - name: Resolve namespace + region
+        env:
+          NS_NAME_INPUT: ${{ inputs.namespace }}
+          NS_REGION_INPUT: ${{ inputs.region }}
+        run: |
+          set -e
+          if [ ! -f serverless.yml ]; then
+            echo "::error::no serverless.yml in the caller repo ($GITHUB_REPOSITORY) — nothing to deploy"
+            exit 1
+          fi
+          YML_PATH="$PWD/serverless.yml"
+          field() { DEPLOY_YML="$YML_PATH" python3 ".deploy-tooling/scripts/deploy.py" --field "$1"; }
+          NS_NAME="${NS_NAME_INPUT}"
+          NS_REGION="${NS_REGION_INPUT}"
+          if [ -z "$NS_NAME" ]; then
+            NS_NAME=$(field service)
+          fi
+          if [ -z "$NS_REGION" ]; then
+            NS_REGION=$(field region)
+          fi
+          if [ -z "$NS_NAME" ] || [ -z "$NS_REGION" ]; then
+            echo "::error::no namespace/region — set workflow inputs or service:/scwRegion: in serverless.yml"
+            exit 1
+          fi
+          # Machine-readable audit summary on the run page
+          NS_RUNTIME=$(field runtime)
+          echo "NS_NAME=$NS_NAME" >> "$GITHUB_ENV"
+          echo "NS_REGION=$NS_REGION" >> "$GITHUB_ENV"
+          echo "NS_RUNTIME=$NS_RUNTIME" >> "$GITHUB_ENV"
+          echo "Deploy target: namespace $NS_NAME in region $NS_REGION"
+          FUNCTIONS=$(field functions)
+          {
+            echo "## Deploy preflight summary"
+            echo "- tooling: \`crage555/scaleway-functions-deploy@${{ job.workflow_sha }}\`"
+            echo "- caller repo: \`$GITHUB_REPOSITORY\`"
+            echo "- namespace: \`$NS_NAME\`"
+            echo "- region: \`$NS_REGION\`"
+            echo "- runtime: \`$NS_RUNTIME\`"
+            echo "- functions: ${FUNCTIONS:-<none declared>}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Preflight: secrets present + key valid + namespace visible
       - name: Preflight

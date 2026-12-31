@@ -298,3 +298,18 @@ def test_no_input_interpolation_in_run_blocks():
         block = chunk.split("\n      - ")[0]
         assert "${{ inputs." not in block, block.splitlines()[0]
         assert "${{ secrets." not in block, block.splitlines()[0]
+
+
+def test_workflow_extracts_fields_via_the_deploy_parser():
+    # review round 5: the resolve step must use `deploy.py --field` (the same
+    # PyYAML parser as the deploy) — a sed on the raw yml diverges on quotes
+    # and inline comments and made the preflight see a different namespace
+    # than the deploy. This is the only step in the workflow that makes a
+    # real decision, so it is guarded here.
+    yml = WORKFLOW
+    assert "--field" in yml, "resolve step must extract via deploy.py --field"
+    assert "sed -n" not in yml, "no raw-yml sed extraction in the workflow"
+    # the extraction needs PyYAML -> the step must run AFTER the SDK install
+    resolve = yml.index("- name: Resolve namespace + region")
+    install = yml.index("- name: Install Scaleway Python SDK")
+    assert install < resolve, "resolve must run after the (PyYAML-providing) install"
