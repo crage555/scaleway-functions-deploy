@@ -22,7 +22,7 @@ Namespace env/secrets are NOT touched (they stay on the namespace in the Console
 
 SDK imports are lazy (only in make_api) — the test suite imports this module
 without the SDK installed. stdlib + PyYAML + (in the deploy job) scaleway==2.15.0.
-Usage: SCW_* set -> python3 scripts/deploy.py [--prune]
+Usage: SCW_* set -> python3 scripts/deploy.py [--prune] [--dry-run]
 (--prune = singleSource replacement: deletes functions in the namespace that are
 not declared in the yml)
 """
@@ -104,6 +104,8 @@ CONNECT_TIMEOUT_S = 10  # TCP/TLS connect
 READ_TIMEOUT_S = 60  # waiting for the response (API calls)
 UPLOAD_TIMEOUT_S = 120  # presigned PUT of the zip
 MAX_ATTEMPTS = 4  # retries per API call on transient errors
+GIT_TIMEOUT_S = 60  # bounds a hanging git fetch (SHA-pinned, depth 1)
+TIMEOUT_MAX_S = 300  # Scaleway Functions API maximum for a function timeout
 RETRY_BACKOFF_S = 5  # linear backoff: wait = RETRY_BACKOFF_S * attempt
 # Phase 2 (waiting for all functions): overall deadline + poll interval.
 # FUNCTION_TRANSIENT_STATUSES of the SDK (content.py): deleting/creating/pending
@@ -254,9 +256,22 @@ GIT_BIN = shutil.which("git") or "git"
 
 
 def _run_git(args, cwd, env):
-    proc = subprocess.run(
-        [GIT_BIN, *args], cwd=cwd, env=env, capture_output=True, text=True
-    )
+    # timeout: a hanging git fetch would otherwise block the job until the
+    # WORKFLOW timeout kills it — 60s is plenty for a SHA-pinned depth-1 fetch
+    try:
+        proc = subprocess.run(
+            [GIT_BIN, *args],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(
+            f"git {' '.join(args)} timed out after {GIT_TIMEOUT_S}s "
+            "(network or credential problem?)"
+        ) from e
     if proc.returncode != 0:
         token = os.environ.get("GITHUB_TOKEN", "")
         err = proc.stderr
@@ -373,6 +388,16 @@ def build_zip(cfg, dest, bundles=None):
                 for f in filenames:
                     full = os.path.join(dirpath, f)
                     rel = os.path.relpath(full, b["src"])
+                    # z.write() packs a symlink's TARGET content — a committed
+                    # symlink to a system file would ship verbatim; reject
+                    # (dir symlinks are not followed by os.walk and thus
+                    # simply absent from the zip)
+                    if os.path.islink(full):
+                        raise RuntimeError(
+                            f"symlink '{rel}' (bundle {b['owner']}/{b['repo']}) "
+                            "rejected — the zip would contain the target's "
+                            "content (e.g. a system file). Commit real files"
+                        )
                     if _excluded(rel, patterns):
                         continue  # patterns gelten fuer Bundle-Dateien ebenso
                     if rel in seen:
@@ -405,6 +430,11 @@ def build_zip(cfg, dest, bundles=None):
             for f in filenames:
                 full = os.path.join(dirpath, f)
                 rel = os.path.relpath(full, ROOT)
+                if os.path.islink(full):  # same rejection as bundle files
+                    raise RuntimeError(
+                        f"symlink '{rel}' (repo) rejected — the zip would "
+                        "contain the target's content. Commit real files"
+                    )
                 if _excluded(rel, patterns):
                     continue
                 if includes and not any(
@@ -427,7 +457,9 @@ def build_zip(cfg, dest, bundles=None):
 def _validate_cfg(cfg):
     """Validate the parsed config BEFORE any API call (review issue 12): a
     typo like memoryLimit: '256x' must fail here as a named validation error,
-    not as a bare ValueError mid-deploy after the namespace was touched."""
+    not as a bare ValueError mid-deploy after the namespace was touched.
+    Enum values and scale/timeout ranges are checked here too — an invalid
+    value must not surface only at the API call (review round 3)."""
     if not cfg["service"]:
         raise RuntimeError("serverless.yml: 'service' (namespace name) is missing")
     for name, fn in cfg["functions"].items():
@@ -437,19 +469,48 @@ def _validate_cfg(cfg):
             raise RuntimeError(
                 f"function '{name}': no runtime (provider or function level)"
             )
+        scales = {}
         for key in ("memoryLimit", "minScale", "maxScale"):
             if key in fn:
                 try:
-                    int(fn[key])
+                    scales[key] = int(fn[key])
                 except (TypeError, ValueError):
                     raise RuntimeError(
                         f"function '{name}': '{key}' must be an integer, got {fn[key]!r}"
                     ) from None
-        if "timeout" in fn and not re.fullmatch(r"\d+s", str(fn["timeout"])):
+        if scales.get("maxScale", 1) < scales.get("minScale", 0):
             raise RuntimeError(
-                f"function '{name}': 'timeout' must be a duration string like "
-                f"'60s', got {fn['timeout']!r}"
+                f"function '{name}': maxScale {scales.get('maxScale', 1)} is smaller "
+                f"than minScale {scales.get('minScale', 0)}"
             )
+        privacy = fn.get("privacy", "public")
+        if privacy not in ("public", "private"):
+            raise RuntimeError(
+                f"function '{name}': 'privacy' must be 'public' or 'private', got {privacy!r}"
+            )
+        http_option = fn.get("httpOption", "redirected")
+        if http_option not in ("redirected", "enabled"):
+            raise RuntimeError(
+                f"function '{name}': 'httpOption' must be 'redirected' or "
+                f"'enabled', got {http_option!r}"
+            )
+        sandbox = fn.get("sandbox", "v2")
+        if sandbox not in ("v1", "v2"):
+            raise RuntimeError(
+                f"function '{name}': 'sandbox' must be 'v1' or 'v2', got {sandbox!r}"
+            )
+        if "timeout" in fn:
+            m = re.fullmatch(r"(\d+)s", str(fn["timeout"]))
+            if not m:
+                raise RuntimeError(
+                    f"function '{name}': 'timeout' must be a duration string like "
+                    f"'60s', got {fn['timeout']!r}"
+                )
+            if not 0 < int(m.group(1)) <= TIMEOUT_MAX_S:
+                raise RuntimeError(
+                    f"function '{name}': 'timeout' must be 1-{TIMEOUT_MAX_S}s "
+                    f"(API maximum), got {fn['timeout']!r}"
+                )
 
 
 def _attrs(fn, cfg):
@@ -741,9 +802,14 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
                 "deploy failed for "
                 f"{len(round_failed)} function(s): " + "; ".join(sorted(round_failed))
             )
-        if not pending or time.monotonic() >= end:
+        if not pending:
             break
-        time.sleep(WAIT_POLL_S)
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            break
+        # clamp the poll sleep to the remaining budget — otherwise the last
+        # round could sleep WAIT_POLL_S beyond the deadline (review round 3)
+        time.sleep(min(WAIT_POLL_S, remaining))
     if pending:
         raise RuntimeError(
             f"not ready after {deadline_s}s: "
@@ -751,8 +817,11 @@ def _wait_all_ready(api, by_name, region, deadline_s=WAIT_ALL_DEADLINE_S):
         )
 
 
-def deploy(prune=False, api=None, client=None, put_zip=None):
-    """api/client/put_zip are injectable for tests (otherwise make_api()/_put_zip)."""
+def deploy(prune=False, api=None, client=None, put_zip=None, dry_run=False):
+    """api/client/put_zip are injectable for tests (otherwise make_api()/_put_zip).
+    dry_run: build the zip, run the read-only API calls and print the plan
+    (zip file list, create/update per function, prune targets) — never
+    writes to the namespace (review round 3)."""
     with open(YML, encoding="utf-8") as f:
         cfg = parse_serverless_yml(f.read())
     # review issue 12: config errors fail BEFORE bundles/API work starts
@@ -851,6 +920,28 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
                 f"::warning::list_functions: read {len(by_name)} of "
                 f"{total} reported functions — pagination ended early"
             )
+
+        if dry_run:
+            # --dry-run (review round 3): everything so far is read-only
+            # (runtimes, namespaces, functions, bundle fetches, zip build);
+            # print the plan and stop before phase 1 touches anything
+            with zipfile.ZipFile(zip_path) as z:
+                infos = z.infolist()
+            _log(f"dry run: zip has {len(infos)} files ({size} bytes)")
+            for info in sorted(infos, key=lambda i: i.filename):
+                _log(f"  {info.file_size:>10} B  {info.filename}")
+            for name in sorted(cfg["functions"]):
+                action = "update" if name in by_name else "create"
+                _log(f"plan: {action} {name}")
+            if prune:
+                doomed = sorted(n for n in by_name if n not in cfg["functions"])
+                if doomed:
+                    for n in doomed:
+                        _log(f"plan: prune {n}")
+                else:
+                    _log("plan: prune — nothing to delete")
+            _log("dry run complete — no changes were made")
+            return
 
         # Phase 1: configure all functions + upload zip + trigger redeploy.
         # Per-function work is independent -> bounded thread pool
@@ -1015,7 +1106,7 @@ def deploy(prune=False, api=None, client=None, put_zip=None):
 def main():
     _log(f"deploy.py start (python {sys.version.split()[0]})")
     try:
-        deploy(prune="--prune" in sys.argv)
+        deploy(prune="--prune" in sys.argv, dry_run="--dry-run" in sys.argv)
     except Exception as exc:
         # issue #74: failure output must not leak resource UUIDs (SDK errors
         # embed them) unless opted in — with log_details the full traceback

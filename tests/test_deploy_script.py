@@ -1441,7 +1441,7 @@ def test_main_redacts_failure_and_exits_1(monkeypatch, capsys):
     _cfg_from_text(monkeypatch, TEST_YML)
     monkeypatch.delenv("DEPLOY_LOG_DETAILS", raising=False)
 
-    def boom(prune=False):
+    def boom(prune=False, dry_run=False):
         raise RuntimeError(
             "update failed: resource 11111111-2222-3333-4444-555555555555 not found"
         )
@@ -1460,7 +1460,7 @@ def test_main_propagates_when_opted_in(monkeypatch):
     _cfg_from_text(monkeypatch, TEST_YML)
     monkeypatch.setenv("DEPLOY_LOG_DETAILS", "1")
 
-    def boom(prune=False):
+    def boom(prune=False, dry_run=False):
         raise RuntimeError("resource 11111111-2222-3333-4444-555555555555 gone")
 
     monkeypatch.setattr(deploy, "deploy", boom)
@@ -1850,3 +1850,123 @@ def test_deploy_fails_when_handler_missing_from_zip(monkeypatch):
         for m, c in api.calls
         if m not in ("list_function_runtimes", "list_namespaces", "list_functions")
     ]
+
+
+def test_run_git_times_out(monkeypatch):
+    # review round 3: a hanging git fetch must abort at the subprocess
+    # timeout instead of blocking the job until the workflow timeout
+    import subprocess as sp
+
+    seen = {}
+
+    def fake_run(*a, **k):
+        seen.update(k)
+        raise sp.TimeoutExpired(cmd=["git", "fetch"], timeout=deploy.GIT_TIMEOUT_S)
+
+    monkeypatch.setattr(deploy.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="timed out"):
+        deploy._run_git(["fetch"], ".", {})
+    assert seen["timeout"] == deploy.GIT_TIMEOUT_S
+
+
+def test_build_zip_rejects_file_symlink_in_bundle(tmp_path, monkeypatch):
+    # review round 3: z.write() packs a symlink's TARGET content — a
+    # committed symlink to a system file would ship verbatim
+    src = tmp_path / "src"
+    src.mkdir()
+    os.symlink("/etc/passwd", src / "leaked")
+    bundles = [
+        {
+            "owner": "crage555",
+            "repo": "scaleway-mcp-common",
+            "sha": SHA,
+            "subdir": None,
+            "src": str(src),
+        }
+    ]
+    cfg = {"excludes": [], "includes": []}
+    with pytest.raises(RuntimeError, match=r"symlink.*leaked.*rejected"):
+        deploy.build_zip(cfg, str(tmp_path / "b.zip"), bundles)
+
+
+def test_build_zip_rejects_file_symlink_in_repo(tmp_path, monkeypatch):
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    os.symlink("/etc/passwd", tmp_path / "leaked.py")
+    cfg = {"excludes": [], "includes": []}
+    with pytest.raises(RuntimeError, match=r"symlink.*leaked.py.*rejected"):
+        deploy.build_zip(cfg, str(tmp_path / "b.zip"))
+
+
+def test_validate_cfg_rejects_bad_enum_values(monkeypatch):
+    for key, bad in [
+        ("privacy", "friends"),
+        ("httpOption", "on"),
+        ("sandbox", "v9"),
+    ]:
+        _cfg_from_text(monkeypatch, TEST_YML + f"    {key}: {bad}\n")
+        with pytest.raises(RuntimeError, match=rf"fct-b.*'{key}'"):
+            deploy._validate_cfg(
+                deploy.parse_serverless_yml(open(deploy.YML, encoding="utf-8").read())
+            )
+
+
+def test_validate_cfg_rejects_max_scale_below_min_scale(monkeypatch):
+    _cfg_from_text(monkeypatch, TEST_YML + "    minScale: 2\n    maxScale: 1\n")
+    with pytest.raises(RuntimeError, match=r"fct-b.*maxScale 1.*minScale 2"):
+        deploy._validate_cfg(
+            deploy.parse_serverless_yml(open(deploy.YML, encoding="utf-8").read())
+        )
+
+
+def test_validate_cfg_rejects_timeout_out_of_api_range(monkeypatch):
+    for bad in ("400s", "0s"):
+        _cfg_from_text(monkeypatch, TEST_YML + f"    timeout: {bad}\n")
+        with pytest.raises(RuntimeError, match=r"fct-b.*timeout.*API maximum"):
+            deploy._validate_cfg(
+                deploy.parse_serverless_yml(open(deploy.YML, encoding="utf-8").read())
+            )
+
+
+def test_wait_all_ready_clamps_sleep_to_deadline(monkeypatch):
+    # review round 3: the poll sleep must not run beyond the overall
+    # deadline — sleep at most the remaining budget
+    sleeps = []
+    monkeypatch.setattr(deploy.time, "sleep", lambda s: sleeps.append(s))
+    api = _FakeApi()
+    api.get_function = lambda **kw: SimpleNamespace(
+        id=kw["function_id"], status="pending"
+    )
+    with pytest.raises(RuntimeError, match="not ready"):
+        deploy._wait_all_ready(api, {"fct-a": "id-a"}, "fr-par", deadline_s=2)
+    assert sleeps and all(s <= 2 for s in sleeps)
+
+
+def test_dry_run_prints_plan_without_writes(monkeypatch, capsys):
+    # review round 3: --dry-run = zip file list + create/update/prune plan,
+    # read-only API calls only — nothing reaches write endpoints
+    _cfg_from_text(monkeypatch, TEST_YML)
+    api = _FakeApi(existing=[SimpleNamespace(name="fct-a", id="fid-a")])
+    deploy.deploy(
+        prune=True,
+        api=api,
+        client=SimpleNamespace(secret_key="sk-test"),
+        put_zip=lambda *a: None,
+        dry_run=True,
+    )
+    writes = [
+        c
+        for m, c in api.calls
+        if m
+        in (
+            "create_function",
+            "update_function",
+            "delete_function",
+            "get_function_upload_url",
+        )
+    ]
+    assert not writes
+    out = capsys.readouterr().out
+    assert "dry run: zip has" in out
+    assert "plan: update fct-a" in out
+    assert "plan: create fct-b" in out
+    assert "no changes were made" in out
