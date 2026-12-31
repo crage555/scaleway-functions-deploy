@@ -24,7 +24,11 @@ def _fake_sdk(
     runtimes=("python313", "python314"),
     functions=("fct-a",),
     write_status=None,
+    page_size=100,
 ):
+    """Fake SDK modules. list_functions paginates the fake functions with
+    `page_size` so the preflight's pagination can be exercised."""
+    pages_out = []
     scw = types.ModuleType("scaleway")
     scw.Client = lambda **kw: None
     fn = types.ModuleType("scaleway.function")
@@ -54,11 +58,14 @@ def _fake_sdk(
 
         def list_functions(self, **kw):
             self._maybe_raise(status)
-            return types.SimpleNamespace(
-                functions=[
-                    types.SimpleNamespace(id=f"id-{n}", name=n) for n in functions
-                ]
-            )
+            page = kw.get("page", 1)
+            pages_out.append(page)
+            start = (page - 1) * page_size
+            chunk = [
+                types.SimpleNamespace(id=f"id-{n}", name=n)
+                for n in functions[start : start + page_size]
+            ]
+            return types.SimpleNamespace(functions=chunk)
 
         def update_function(self, **kw):
             self._maybe_raise(write_status)
@@ -70,6 +77,7 @@ def _fake_sdk(
     monkeypatch.setitem(sys.modules, "scaleway", scw)
     monkeypatch.setitem(sys.modules, "scaleway.function", fn)
     monkeypatch.setitem(sys.modules, "scaleway.function.v1beta1", v1)
+    return pages_out  # requested list_functions pages (for pagination tests)
 
 
 def test_missing_env_fails_fast_without_sdk(monkeypatch):
@@ -188,3 +196,31 @@ def test_write_probe_targets_deterministic_function(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "write probe OK on 'fct-a'" in out
     assert "'fct-z'" not in out and "'fct-m'" not in out
+
+
+def test_missing_namespace_fails_hard(monkeypatch, capsys):
+    # review round 4: a namespace that is not visible fails the deploy one
+    # step later anyway — the preflight must ERROR, not warn and pass
+    monkeypatch.setenv("SCW_ACCESS_KEY", "k")
+    monkeypatch.setenv("SCW_SECRET_KEY", "s")
+    monkeypatch.setenv("SCW_DEFAULT_PROJECT_ID", "p")
+    monkeypatch.setenv("NS_REGION", "fr-par")
+    monkeypatch.setenv("NS_NAME", "ns-does-not-exist")
+    _fake_sdk(monkeypatch, functions=("fct-a",))
+    assert _load().main() == 1
+    out = capsys.readouterr().out
+    assert "::error::" in out and "ns-does-not-exist" in out
+
+
+def test_write_probe_pages_all_functions(monkeypatch, capsys):
+    # review round 4: with more functions than one page the probe must pick
+    # the minimum over the WHOLE namespace, not over the first page
+    _env(monkeypatch)
+    fns = ("fct-z", "fct-y", "fct-a")
+    pages = _fake_sdk(monkeypatch, functions=fns, page_size=2)
+    assert _load().main() == 0
+    out = capsys.readouterr().out
+    # 3 functions with page_size=2 -> pages 1, 2, 3 (3 = empty terminator)
+    assert pages == [1, 2, 3]
+    # fct-a sits on page 2 — a first-page-only probe would have hit fct-y
+    assert "write probe OK on 'fct-a'" in out

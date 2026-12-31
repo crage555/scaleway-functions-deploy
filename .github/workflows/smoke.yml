@@ -1,0 +1,101 @@
+# Smoke: manually triggerable integration check against the REAL Scaleway
+# API (review round 4) — the unit suite runs entirely on fakes; this job
+# proves the SDK assumptions (call paths, pagination, PATCH semantics of the
+# write probe, the timeout patch) against the actual service.
+#
+# Read-only: preflight + `deploy.py --dry-run`. Nothing is created, updated
+# or deleted. Requires repo secrets SCW_ACCESS_KEY / SCW_SECRET_KEY /
+# SCW_DEFAULT_PROJECT_ID (+ SCW_DEFAULT_ORGANIZATION_ID optional) — the job
+# fails fast with a clear message if they are absent, so a stray dispatch
+# cannot produce a confusing half-run.
+name: Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      ns_name:
+        description: Existing namespace to check (read-only)
+        required: true
+      region:
+        description: Scaleway region
+        required: false
+        default: "fr-par"
+      runtime:
+        description: Runtime to verify
+        required: false
+        default: "python314"
+  schedule:
+    - cron: "0 3 * * *"  # nightly: bench threshold job (no secrets needed)
+
+permissions:
+  contents: read
+
+jobs:
+  api-smoke:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Fail fast if SCW secrets are not configured
+        run: |
+          missing=0
+          for v in SCW_ACCESS_KEY SCW_SECRET_KEY SCW_DEFAULT_PROJECT_ID; do
+            if [ -z "${!v}" ]; then echo "::error::repo secret '$v' is not set"; missing=1; fi
+          done
+          [ "$missing" = 0 ] || exit 1
+        env:
+          SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
+      - name: Install the pinned deploy SDK
+        run: >
+          pip install --require-hashes --only-binary=:all: -r
+          scripts/requirements-deploy.txt
+      - name: Preflight against the real API
+        run: python3 scripts/preflight_sdk.py
+        env:
+          SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
+          SCW_DEFAULT_ORGANIZATION_ID: ${{ secrets.SCW_DEFAULT_ORGANIZATION_ID }}
+          NS_NAME: ${{ inputs.ns_name }}
+          NS_REGION: ${{ inputs.region }}
+          NS_RUNTIME: ${{ inputs.runtime }}
+      - name: Dry-run deploy against the real API (read-only)
+        run: |
+          cat > /tmp/smoke-serverless.yml <<'YML'
+          service: ${NS_NAME}
+          provider:
+            name: scaleway
+            runtime: ${NS_RUNTIME}
+            scwRegion: ${NS_REGION}
+          YML
+          DEPLOY_YML=/tmp/smoke-serverless.yml \
+          DEPLOY_PREFLIGHT_DONE=1 \
+          SCW_DEFAULT_REGION=${NS_REGION} \
+            python3 scripts/deploy.py --dry-run
+        env:
+          SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCW_DEFAULT_PROJECT_ID }}
+          SCW_DEFAULT_ORGANIZATION_ID: ${{ secrets.SCW_DEFAULT_ORGANIZATION_ID }}
+          NS_NAME: ${{ inputs.ns_name }}
+          NS_REGION: ${{ inputs.region }}
+          NS_RUNTIME: ${{ inputs.runtime }}
+
+  bench:
+    # review round 4: the upload-pool benchmark never ran in CI — nightly
+    # job with the threshold warning from bench_upload_pool.py
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Run the upload-pool benchmark
+        run: python3 tests/bench_upload_pool.py

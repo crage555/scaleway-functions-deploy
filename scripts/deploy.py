@@ -700,7 +700,11 @@ def _put_zip(upload_url, secret_key, zip_path, size):
             f"refusing zip upload to unexpected host '{host}' (expected *.scw.cloud)"
         )
     # stream the zip from disk (file object as data) instead of reading it
-    # fully into memory — Content-Length is set explicitly below
+    # fully into memory. Explicit Content-Length is the ONLY source of the
+    # header: urllib computes it just for bytes data, not for a file object
+    # whose length it cannot know — so this is not a duplicate, and reading
+    # the file into bytes instead (to let urllib set it) would defeat the
+    # streaming (review round 4)
     with open(zip_path, "rb") as f:
         req = urllib.request.Request(upload_url.url, data=f, method="PUT")
         req.add_header("Content-Length", str(size))
