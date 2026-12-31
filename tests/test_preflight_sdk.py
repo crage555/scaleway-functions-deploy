@@ -7,6 +7,8 @@ import sys
 import types
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(_ROOT, "scripts"))
+import deploy  # shared module (redaction, retry, timeout patch)
 
 
 def _load():
@@ -28,6 +30,7 @@ def _fake_sdk(
 ):
     """Fake SDK modules. list_functions paginates the fake functions with
     `page_size` so the preflight's pagination can be exercised."""
+    monkeypatch.setattr(deploy, "RETRY_BACKOFF_S", 0)  # retry tests run instantly
     pages_out = []
     scw = types.ModuleType("scaleway")
     scw.Client = lambda **kw: None
@@ -224,3 +227,28 @@ def test_write_probe_pages_all_functions(monkeypatch, capsys):
     assert pages == [1, 2, 3]
     # fct-a sits on page 2 — a first-page-only probe would have hit fct-y
     assert "write probe OK on 'fct-a'" in out
+
+
+def test_transient_5xx_is_retried(monkeypatch, capsys):
+    # review round 5 (point 3): one transient 5xx on a read call must not
+    # fail the preflight — call_api retries it like the deploy would
+    _env(monkeypatch)
+    _fake_sdk(monkeypatch)
+    api_cls = sys.modules["scaleway.function.v1beta1"].FunctionV1Beta1API
+    calls = {"n": 0}
+
+    def list_namespaces(self, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            exc = Exception("HTTP 503")
+            exc.status_code = 503
+            raise exc
+        return types.SimpleNamespace(
+            namespaces=[types.SimpleNamespace(id="ns-1", name="ns-test")]
+        )
+
+    api_cls.list_namespaces = list_namespaces
+    assert _load().main() == 0
+    out = capsys.readouterr().out
+    assert "retry 1/3" in out  # call_api retried the transient 503
+    assert "Preflight OK" in out

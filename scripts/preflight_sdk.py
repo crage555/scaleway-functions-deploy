@@ -54,8 +54,11 @@ def main():
     )
     api = FunctionV1Beta1API(client)
     try:
-        runtimes = api.list_function_runtimes(region=region)
-        ns_resp = api.list_namespaces(region=region)
+        # review round 5 (point 3): same retry semantics as the deploy — a
+        # single transient 5xx must not fail the preflight while deploy.py
+        # retries the same call at the same spot four times
+        runtimes = deploy.call_api(api.list_function_runtimes, region=region)
+        ns_resp = deploy.call_api(api.list_namespaces, region=region)
     except Exception as e:
         code = getattr(e, "status_code", None)
         if code in (401, 403):
@@ -97,8 +100,12 @@ def main():
     fns = []
     page = 1
     while True:
-        resp = api.list_functions(
-            namespace_id=ns.id, region=region, page_size=100, page=page
+        resp = deploy.call_api(
+            api.list_functions,
+            namespace_id=ns.id,
+            region=region,
+            page_size=100,
+            page=page,
         )
         fns.extend(resp.functions)
         if not resp.functions:
@@ -117,7 +124,12 @@ def main():
         # (the review's issue 4) — do not add fields here without
         # re-establishing that this holds.
         try:
-            api.update_function(function_id=probe.id, region=region, redeploy=False)
+            deploy.call_api(
+                api.update_function,
+                function_id=probe.id,
+                region=region,
+                redeploy=False,
+            )
         except Exception as e:
             code = getattr(e, "status_code", None)
             if code == 403:
