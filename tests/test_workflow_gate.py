@@ -330,4 +330,4 @@ def test_ruff_pins_line_length_and_target_version():
     # must match the CI's Python instead of being guessed
     ruff = open(os.path.join(_ROOT, "ruff.toml"), encoding="utf-8").read()
     assert "line-length = 88" in ruff
-    assert 'target-version = "py312"' in ruff
+    assert 'target-version = "py314"' in ruff

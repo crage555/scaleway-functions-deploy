@@ -132,6 +132,13 @@ jobs:
           path: .deploy-tooling
           ref: ${{ job.workflow_sha }}
 
+      # Pin the tooling python explicitly (no dependence on the runner's
+      # default): the deploy scripts use PEP 758 syntax (paren-less except,
+      # 3.14+) — every consumer runner must provide 3.14 or newer
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
       # Namespace + region: inputs override, else read from serverless.yml.
       # Inputs reach bash via env indirection, never via ${{ }} interpolation
       # in run: — a caller composing inputs from github.event data (e.g. a

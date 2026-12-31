@@ -497,7 +497,7 @@ def _validate_cfg(cfg):
             val = _pick(fn, cfg, key, "0")
             try:
                 scales[key] = int(val)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 raise RuntimeError(
                     f"function '{name}': '{key}' must be an integer, got {val!r}"
                 ) from None
