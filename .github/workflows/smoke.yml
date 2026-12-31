@@ -97,5 +97,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Install dependencies (hash-pinned)
+        # the bench drives deploy.py without the SDK (lazy imports), but
+        # parse_serverless_yml needs PyYAML — requirements-test.txt carries
+        # it hash-pinned alongside pytest/requests
+        run: >
+          pip install --require-hashes --only-binary=:all: -r
+          requirements-test.txt
       - name: Run the upload-pool benchmark
         run: python3 tests/bench_upload_pool.py
