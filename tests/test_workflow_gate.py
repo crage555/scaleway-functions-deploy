@@ -285,7 +285,7 @@ def test_deploy_environment_input_wired_to_job():
     assert m, "deploy_environment input missing"
     assert "default: deploy" in m.group(1)
     assert "required: false" in m.group(1)
-    assert "environment: ${{ inputs.deploy_environment }}" in WORKFLOW
+    assert "environment: ${{ inputs.deploy_environment || 'deploy' }}" in WORKFLOW
 
 
 def test_no_input_interpolation_in_run_blocks():
@@ -331,3 +331,14 @@ def test_ruff_pins_line_length_and_target_version():
     ruff = open(os.path.join(_ROOT, "ruff.toml"), encoding="utf-8").read()
     assert "line-length = 88" in ruff
     assert 'target-version = "py314"' in ruff
+
+
+def test_environment_input_falls_back_for_manual_dispatch():
+    # review round 7: input defaults apply to workflow_call only — on a
+    # workflow_dispatch the deploy_environment input is EMPTY, and
+    # `environment:` with an empty name is at best undefined. The expression
+    # must carry its own fallback.
+    assert "environment: ${{ inputs.deploy_environment || 'deploy' }}" in WORKFLOW, (
+        "the environment: expression needs a || 'deploy' fallback: the input's "
+        "default: does not apply to workflow_dispatch"
+    )
