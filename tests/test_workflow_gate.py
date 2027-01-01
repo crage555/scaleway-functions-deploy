@@ -355,3 +355,17 @@ def test_environment_input_falls_back_for_manual_dispatch():
         "the environment: expression needs a || 'deploy' fallback: the input's "
         "default: does not apply to workflow_dispatch"
     )
+
+
+def test_python_requirement_is_declared():
+    # review round 14: the tooling is 3.14-only (PEP 758 syntax) — the
+    # requirement must be declared in pyproject.toml so tooling (and humans)
+    # can read it, instead of failing with a bare SyntaxError on 3.12
+    pyproject = open(os.path.join(_ROOT, "pyproject.toml"), encoding="utf-8").read()
+    assert 'requires-python = ">=3.14"' in pyproject
+    # both workflows must run the declared version
+    test_yml = open(
+        os.path.join(_ROOT, ".github/workflows/test.yml"), encoding="utf-8"
+    ).read()
+    assert 'python-version: "3.14"' in test_yml
+    assert 'python-version: "3.14"' in WORKFLOW
