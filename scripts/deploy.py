@@ -23,6 +23,7 @@ Namespace env/secrets are NOT touched (they stay on the namespace in the Console
 SDK imports are lazy (only in make_api) — the test suite imports this module
 without the SDK installed. stdlib + PyYAML + (in the deploy job) scaleway==2.15.0.
 Usage: SCW_* set -> python3 scripts/deploy.py [--prune] [--dry-run]
+(--prune deletes functions not in the yml — requires DEPLOY_PRUNE_CONFIRM=1)
 (--prune = singleSource replacement: deletes functions in the namespace that are
 not declared in the yml)
 """
@@ -105,7 +106,13 @@ READ_TIMEOUT_S = 60  # waiting for the response (API calls)
 UPLOAD_TIMEOUT_S = 120  # presigned PUT of the zip
 MAX_ATTEMPTS = 4  # retries per API call on transient errors
 GIT_TIMEOUT_S = 60  # bounds a hanging git fetch (SHA-pinned, depth 1)
-TIMEOUT_MAX_S = 300  # Scaleway Functions API maximum for a function timeout
+# Function timeout bounds per the official Scaleway docs (Functions
+# limitations: HTTP request duration 10 seconds to 60 minutes):
+# https://www.scaleway.com/en/docs/serverless-functions/reference-content/functions-limitations/
+# review round 13: 300s was the official PLUGIN's default, not an API maximum —
+# the old limit rejected valid configurations
+TIMEOUT_MIN_S = 10
+TIMEOUT_MAX_S = 600
 RETRY_BACKOFF_S = 5  # linear backoff: wait = RETRY_BACKOFF_S * attempt
 # Phase 2 (waiting for all functions): overall deadline + poll interval.
 # FUNCTION_TRANSIENT_STATUSES of the SDK (content.py): deleting/creating/pending
@@ -535,10 +542,10 @@ def _validate_cfg(cfg):
                 f"function '{name}': 'timeout' must be a duration string like "
                 f"'60s', got {timeout!r}"
             )
-        if not 0 < int(m.group(1)) <= TIMEOUT_MAX_S:
+        if not TIMEOUT_MIN_S <= int(m.group(1)) <= TIMEOUT_MAX_S:
             raise RuntimeError(
-                f"function '{name}': 'timeout' must be 1-{TIMEOUT_MAX_S}s "
-                f"(API maximum), got {timeout!r}"
+                f"function '{name}': 'timeout' must be {TIMEOUT_MIN_S}-"
+                f"{TIMEOUT_MAX_S}s (Scaleway Functions limits), got {timeout!r}"
             )
 
 
@@ -1160,6 +1167,14 @@ def deploy(prune=False, api=None, client=None, put_zip=None, dry_run=False):
                 _log_detail(f"public base url set after build: {url}")
 
         if prune:
+            # review round 12: pruning DELETES production functions — require an
+            # explicit confirmation so a stray --prune cannot destroy anything.
+            # --dry-run stays confirmation-free (it only shows the delete list)
+            if os.environ.get("DEPLOY_PRUNE_CONFIRM") != "1":
+                raise RuntimeError(
+                    "--prune deletes functions — set DEPLOY_PRUNE_CONFIRM=1 to "
+                    "confirm (or run --dry-run first to see the delete list)"
+                )
             for name, fid in by_name.items():
                 if name not in cfg["functions"]:
                     call_api(api.delete_function, function_id=fid, region=region)
@@ -1215,7 +1230,12 @@ def main():
             f"deploy failed: {type(exc).__name__}: {_redact(str(exc))} "
             '(rerun with log_details: "1" / DEPLOY_LOG_DETAILS=1 for details)'
         )
-        return 1
+        # review round 11: exit code 2 = DETERMINISTIC failure (validation,
+        # config, 4xx) — the workflow's second attempt would fail identically,
+        # so it must not burn a full zip build + 60s on it. Exit code 1 =
+        # potentially transient (5xx exhausted after call_api's retries,
+        # OSError) — worth one retry.
+        return 1 if _retryable(exc) else 2
     _log("deploy.py done")
     return 0
 

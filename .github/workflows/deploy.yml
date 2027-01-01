@@ -49,8 +49,12 @@ name: Deploy to Scaleway
 # push-triggered run would always be skipped by the job-level `if` below — and
 # historically produced failing runs with zero jobs. Consumers call this
 # workflow via `uses:` (workflow_call) from their own repo.
+# No push AND no workflow_dispatch trigger (review round 10): this tooling
+# repo has no serverless.yml, so a run triggered HERE always ends at the
+# no-serverless.yml guard. Consumers trigger deploys from their OWN
+# workflows (workflow_call via `uses:`) — dispatch on their side calls their
+# wrapper, never this file directly.
 on:
-  workflow_dispatch:
   workflow_call:
     inputs:
       namespace:
@@ -103,10 +107,15 @@ permissions:
 jobs:
   deploy:
     # one deploy at a time per caller repo — parallel runs would interleave
-    # update/upload/redeploy and could prune each other's functions
+    # update/upload/redeploy and could prune each other's functions.
+    # cancel-in-progress: false (review round 9, same policy as the billing
+    # repo): a started deploy ALWAYS runs to completion — cancelling mid
+    # phase 1 would leave a half-configured namespace (some functions
+    # redeployed, phase 2 and the skipped_base_url nachlauf missing). A new
+    # run queues instead.
     concurrency:
       group: deploy-${{ github.repository }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     # skip on PRs. NOTE: the hashFiles function is NOT allowed in a job-level
     # `if` (the workflow would fail to compile -> 0-job runs in every
     # consumer), so the no-serverless.yml guard lives in the first step.
@@ -307,7 +316,15 @@ jobs:
               echo "deploy OK (attempt ${attempt})"
               exit 0
             fi
-            echo "::warning::deploy attempt ${attempt} failed — next attempt in 60s"
+            rc=$?
+            # review round 11: exit code 2 = deterministic failure
+            # (validation, config, 4xx) — a second attempt would fail
+            # identically, so do not burn a zip build + 60s on it
+            if [ "$rc" -eq 2 ]; then
+              echo "::error::deploy failed deterministically (exit 2) — no retry"
+              exit 1
+            fi
+            echo "::warning::deploy attempt ${attempt} failed (transient?) — next attempt in 60s"
             sleep 60
           done
           echo "::error::deploy failed after 2 attempts"
