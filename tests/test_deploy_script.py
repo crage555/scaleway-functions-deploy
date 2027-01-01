@@ -2097,3 +2097,60 @@ def test_deploy_honors_deploy_namespace_override(monkeypatch):
     _run_deploy(api)
     ns_calls = [c for m, c in api.calls if m == "list_namespaces"]
     assert ns_calls and ns_calls[0]["name"] == "ns-override"
+
+
+def test_build_zip_allows_symlink_excluded_by_patterns(tmp_path, monkeypatch):
+    # review round 6: the symlink check runs AFTER the exclusion — a symlink
+    # that package.patterns filters out never lands in the zip, so the deploy
+    # must NOT abort (excludes stay effective for symlinks)
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "h").mkdir()
+    (tmp_path / "h" / "handler.py").write_text("def handle(e, c): return {}\n")
+    os.symlink("/etc/passwd", tmp_path / "leaked")  # excluded below
+    cfg = {"excludes": ["leaked"], "includes": []}
+    zpath = str(tmp_path / "b.zip")
+    deploy.build_zip(cfg, zpath, [])
+    import zipfile
+
+    with zipfile.ZipFile(zpath) as z:
+        assert "leaked" not in z.namelist()
+        assert "h/handler.py" in z.namelist()
+
+
+def test_build_zip_allows_symlink_excluded_by_allowlist(tmp_path, monkeypatch):
+    # same for the ALLOWLIST variant: only matching paths land in the zip,
+    # so a stray symlink outside the patterns must not abort the deploy
+    monkeypatch.setattr(deploy, "ROOT", str(tmp_path))
+    (tmp_path / "h").mkdir()
+    (tmp_path / "h" / "handler.py").write_text("def handle(e, c): return {}\n")
+    os.symlink("/etc/passwd", tmp_path / "leaked")
+    cfg = {"excludes": [], "includes": ["h/**"]}
+    zpath = str(tmp_path / "b.zip")
+    deploy.build_zip(cfg, zpath, [])
+    import zipfile
+
+    with zipfile.ZipFile(zpath) as z:
+        assert "leaked" not in z.namelist()
+
+
+def test_build_zip_allows_bundle_symlink_excluded_by_patterns(tmp_path):
+    # bundle loop: same order fix — an excluded bundle symlink must not abort
+    src = tmp_path / "src"
+    src.mkdir()
+    os.symlink("/etc/passwd", src / "leaked")
+    bundles = [
+        {
+            "owner": "crage555",
+            "repo": "scaleway-mcp-common",
+            "sha": SHA,
+            "subdir": None,
+            "src": str(src),
+        }
+    ]
+    cfg = {"excludes": ["leaked"], "includes": []}
+    zpath = str(tmp_path / "b.zip")
+    deploy.build_zip(cfg, zpath, bundles)
+    import zipfile
+
+    with zipfile.ZipFile(zpath) as z:
+        assert "leaked" not in z.namelist()

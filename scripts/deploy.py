@@ -409,6 +409,12 @@ def build_zip(cfg, dest, bundles=None):
                 for f in filenames:
                     full = os.path.join(dirpath, f)
                     rel = os.path.relpath(full, b["src"])
+                    if _excluded(rel, patterns):
+                        continue  # patterns gelten fuer Bundle-Dateien ebenso
+                    # review round 6: the symlink check runs AFTER the
+                    # exclusion — a symlink that patterns exclude never
+                    # lands in the zip, so rejecting it would make the
+                    # excludes useless for symlinks
                     # z.write() packs a symlink's TARGET content — a committed
                     # symlink to a system file would ship verbatim; reject
                     # (dir symlinks are not followed by os.walk and thus
@@ -419,8 +425,6 @@ def build_zip(cfg, dest, bundles=None):
                             "rejected — the zip would contain the target's "
                             "content (e.g. a system file). Commit real files"
                         )
-                    if _excluded(rel, patterns):
-                        continue  # patterns gelten fuer Bundle-Dateien ebenso
                     if rel in seen:
                         raise RuntimeError(
                             f"bundle collision: '{rel}' is duplicated "
@@ -451,17 +455,19 @@ def build_zip(cfg, dest, bundles=None):
             for f in filenames:
                 full = os.path.join(dirpath, f)
                 rel = os.path.relpath(full, ROOT)
-                if os.path.islink(full):  # same rejection as bundle files
-                    raise RuntimeError(
-                        f"symlink '{rel}' (repo) rejected — the zip would "
-                        "contain the target's content. Commit real files"
-                    )
                 if _excluded(rel, patterns):
                     continue
                 if includes and not any(
                     _match(rel, pat) for pat in includes
                 ):  # allowlist: repo paths must match a positive pattern
                     continue
+                # review round 6: symlink check AFTER exclusion + allowlist —
+                # a symlink the patterns filter out never lands in the zip
+                if os.path.islink(full):  # same rejection as bundle files
+                    raise RuntimeError(
+                        f"symlink '{rel}' (repo) rejected — the zip would "
+                        "contain the target's content. Commit real files"
+                    )
                 if rel in seen:
                     raise RuntimeError(
                         f"bundle collision: '{rel}' already exists in the repo ({seen[rel]}) — "
