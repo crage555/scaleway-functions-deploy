@@ -365,6 +365,48 @@ use `job.workflow_sha` (not `github.action_ref` / `github.workflow_ref`).
   and refuses HTTP redirects — the secret key can never be forwarded to a
   third-party host, even via a tampered API response.
 
+## Cockpit alert rules in the deploy path (opt-in)
+
+Issue #96, Phase 1: ship your operational alert rules with your functions.
+Set the inputs and the workflow pushes your rule YAMLs to the Scaleway
+Cockpit rule APIs after a successful deploy — declarative, idempotent,
+drift-checked.
+
+```yaml
+with:
+  alert_rules_metrics: alerts/rules.metrics.yaml   # Mimir (metrics) rules
+  alert_rules_logs: alerts/rules.logs.yaml         # Loki (logs) rules
+  alert_rules_namespace: ""                        # default: your repo name
+  alert_rules_prune: "0"                           # "1" = teardown removed groups
+secrets:
+  COCKPIT_METRICS_URL: ${{ secrets.COCKPIT_METRICS_URL }}
+  COCKPIT_LOGS_URL: ${{ secrets.COCKPIT_LOGS_URL }}
+  COCKPIT_TOKEN: ${{ secrets.COCKPIT_TOKEN }}     # optional
+```
+
+- **Rule format:** Prometheus-style rule-group YAML (`groups:` with `name`,
+  `rules:` carrying `alert`/`expr`; `labels.severity` restricted to
+  `warning`/`critical`). Validation happens before any HTTP call.
+- **Datasource URLs:** Cockpit Console → *Data sources* → *Custom data
+  sources*. Not secrets (they are useless without a token).
+- **Token:** set `COCKPIT_TOKEN` (least privilege: ObservabilityFullAccess) —
+  or leave it unset to fall back to `SCW_SECRET_KEY` when your deploy key
+  already carries observability permissions (shared-key mode).
+- **Idempotency & verification:** the push overwrites the namespace's rules;
+  afterwards the namespace is read back and every declared group must be
+  present. A vanished group fails the job — an alert path that does not work
+  must not look green.
+- **Teardown:** without `alert_rules_prune: "1"` a group that exists in the
+  namespace but not in your YAML produces a `::warning::` (alert rules are
+  never deleted silently — same policy as `--prune`). With `"1"` it is
+  deleted.
+- **One-time bootstrap per project+region** (manual, not automated):
+  enable the alert manager and create a contact point —
+  `scw cockpit alert-manager enable ...` and
+  `scw cockpit contact-point create ...` (email, `send-resolved-notifications=true`).
+  A disabled alert manager or missing contact point surfaces as a readable
+  error on the push, not as a silent success.
+
 ## Maintainer appendix
 
 ### How to bump the SDK safely
