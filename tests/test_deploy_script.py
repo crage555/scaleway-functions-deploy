@@ -375,7 +375,7 @@ class _FakeApi:
         return SimpleNamespace(id=kwargs["function_id"])
 
 
-def _run_deploy(api, prune=False):
+def _run_deploy(api, prune=False, dry_run=False):
     puts = []
 
     def fake_put_zip(upload_url, secret_key, zip_path, size):
@@ -390,7 +390,9 @@ def _run_deploy(api, prune=False):
         )
 
     client = SimpleNamespace(secret_key="sk-test")
-    deploy.deploy(prune=prune, api=api, client=client, put_zip=fake_put_zip)
+    deploy.deploy(
+        prune=prune, dry_run=dry_run, api=api, client=client, put_zip=fake_put_zip
+    )
     return puts
 
 
@@ -445,6 +447,7 @@ def test_deploy_flow_update_create_upload_redeploy_wait(monkeypatch):
 
 def test_deploy_prune_deletes_functions_not_in_yml(monkeypatch):
     _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.setenv("DEPLOY_PRUNE_CONFIRM", "1")  # review round 12
     api = _FakeApi(existing=[], extra=["fct-old"])
     _run_deploy(api, prune=True)
     deletes = [c for m, c in api.calls if m == "delete_function"]
@@ -703,6 +706,7 @@ def test_deploy_paginates_list_functions(monkeypatch):
         return pages[page]
 
     api.list_functions = list_functions
+    monkeypatch.setenv("DEPLOY_PRUNE_CONFIRM", "1")  # review round 12
     _run_deploy(api, prune=True)
     assert seen_pages == [1, 2, 3]
     # both declared functions matched by ID (update, no create), fct-old pruned
@@ -1435,7 +1439,7 @@ def test_redact_strips_uuids_by_default(monkeypatch):
     assert deploy._redact(msg) == msg  # opt-in keeps the raw message
 
 
-def test_main_redacts_failure_and_exits_1(monkeypatch, capsys):
+def test_main_redacts_failure_deterministic_exit(monkeypatch, capsys):
     # default: no traceback (tracebacks carry SDK messages with UUIDs), a
     # redacted one-liner instead, exit code 1 for the workflow retry logic
     _cfg_from_text(monkeypatch, TEST_YML)
@@ -1449,7 +1453,7 @@ def test_main_redacts_failure_and_exits_1(monkeypatch, capsys):
     monkeypatch.setattr(deploy, "deploy", boom)
     rc = deploy.main()
     out = capsys.readouterr().out
-    assert rc == 1
+    assert rc == 2  # review round 11: deterministic failure
     assert "11111111-2222-3333-4444-555555555555" not in out
     assert "resource <uuid> not found" in out
     assert 'log_details: "1"' in out  # hint how to get the full error
@@ -1919,12 +1923,25 @@ def test_validate_cfg_rejects_max_scale_below_min_scale(monkeypatch):
 
 
 def test_validate_cfg_rejects_timeout_out_of_api_range(monkeypatch):
-    for bad in ("400s", "0s"):
+    # review round 13: official Scaleway limits are 10-600s (the old 300 was
+    # the plugin DEFAULT, not an API maximum)
+    for bad in ("900s", "5s"):
         _cfg_from_text(monkeypatch, TEST_YML + f"    timeout: {bad}\n")
-        with pytest.raises(RuntimeError, match=r"fct-b.*timeout.*API maximum"):
+        with pytest.raises(
+            RuntimeError, match=r"fct-b.*timeout.*Scaleway Functions limits"
+        ):
             deploy._validate_cfg(
                 deploy.parse_serverless_yml(open(deploy.YML, encoding="utf-8").read())
             )
+
+
+def test_validate_cfg_accepts_timeout_up_to_documented_maximum(monkeypatch):
+    # 300-600s were wrongly rejected before the docs-based fix
+    for good in ("300s", "600s", "10s"):
+        _cfg_from_text(monkeypatch, TEST_YML + f"    timeout: {good}\n")
+        deploy._validate_cfg(
+            deploy.parse_serverless_yml(open(deploy.YML, encoding="utf-8").read())
+        )
 
 
 def test_wait_all_ready_clamps_sleep_to_deadline(monkeypatch):
@@ -2045,13 +2062,15 @@ def test_provider_level_values_are_validated(monkeypatch):
         "service: ns-x\n"
         "provider:\n"
         "  runtime: python314\n"
-        "  timeout: 400s\n"
+        "  timeout: 900s\n"
         "functions:\n"
         "  fct-a:\n"
         "    handler: a/handler.handle\n",
     )
     cfg = deploy.parse_serverless_yml(open(deploy.YML, encoding="utf-8").read())
-    with pytest.raises(RuntimeError, match=r"fct-a.*timeout.*API maximum"):
+    with pytest.raises(
+        RuntimeError, match=r"fct-a.*timeout.*Scaleway Functions limits"
+    ):
         deploy._validate_cfg(cfg)
 
 
@@ -2154,3 +2173,43 @@ def test_build_zip_allows_bundle_symlink_excluded_by_patterns(tmp_path):
 
     with zipfile.ZipFile(zpath) as z:
         assert "leaked" not in z.namelist()
+
+
+def test_prune_without_confirmation_deletes_nothing(monkeypatch):
+    # review round 12: --prune removes PRODUCTION functions — without the
+    # explicit confirmation the deploy must abort before any delete call
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.delenv("DEPLOY_PRUNE_CONFIRM", raising=False)
+    api = _FakeApi(existing=[], extra=["fct-old"])
+    with pytest.raises(RuntimeError, match="DEPLOY_PRUNE_CONFIRM=1"):
+        _run_deploy(api, prune=True)
+    assert not [c for m, c in api.calls if m == "delete_function"]
+
+
+def test_prune_confirmation_not_needed_for_dry_run(monkeypatch, capsys):
+    # dry-run only SHOWS the delete list — no confirmation required
+    _cfg_from_text(monkeypatch, TEST_YML)
+    monkeypatch.delenv("DEPLOY_PRUNE_CONFIRM", raising=False)
+    api = _FakeApi(existing=[], extra=["fct-old"])
+    _run_deploy(api, prune=True, dry_run=True)
+    assert not [c for m, c in api.calls if m == "delete_function"]
+    assert "plan: prune fct-old" in capsys.readouterr().out
+
+
+def test_deterministic_failures_exit_2_transient_exit_1():
+    # review round 11: the workflow retries only exit code 1 — validation
+    # errors and 4xx are deterministic (exit 2, no retry), 5xx after
+    # exhausted call_api retries and OSErrors are potentially transient
+    exc403 = Exception("HTTP 403")
+    exc403.status_code = 403
+    exc503 = Exception("HTTP 503")
+    exc503.status_code = 503
+    assert deploy._retryable(RuntimeError("validation")) is False
+    assert deploy._retryable(exc403) is False
+    assert deploy._retryable(exc503) is True
+    assert deploy._retryable(OSError("connection reset")) is True
+    exc429 = Exception("HTTP 429")
+    exc429.status_code = 429
+    assert (
+        deploy._retryable(exc429) is False
+    )  # rate limit: retrying blindly does not help

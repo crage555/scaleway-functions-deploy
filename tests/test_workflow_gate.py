@@ -96,16 +96,29 @@ def test_deploy_job_serialized_per_caller_repo():
     # concurrent deploys in one caller repo must not interleave
     assert "concurrency:" in WORKFLOW
     assert "group: deploy-${{ github.repository }}" in WORKFLOW
-    assert "cancel-in-progress: true" in WORKFLOW
+    # review round 9: a started deploy ALWAYS completes — cancelling mid
+    # phase 1 would leave a half-configured namespace. New runs queue.
+    assert "cancel-in-progress: false" in WORKFLOW
 
 
-def test_workflow_has_no_push_trigger_in_tooling_repo():
+def test_workflow_has_no_push_or_dispatch_trigger_in_tooling_repo():
     # this repo has no serverless.yml — a push trigger would only produce
-    # failing runs with zero jobs (job-level `if` always skips here)
+    # failing runs with zero jobs (job-level `if` always skips here);
+    # same for workflow_dispatch (review round 10): a manual run triggered
+    # HERE always dies at the no-serverless.yml guard. Consumers trigger
+    # from their own workflows (workflow_call via `uses:`)
     on_block = WORKFLOW.split("on:", 1)[1].split("\npermissions:", 1)[0]
     assert "push:" not in on_block
-    assert "workflow_dispatch:" in on_block
+    assert "workflow_dispatch:" not in on_block
     assert "workflow_call:" in on_block
+
+
+def test_workflow_does_not_retry_deterministic_failures():
+    # review round 11: deploy.py exits 2 for deterministic failures
+    # (validation, config, 4xx) — the bash loop must abort on it instead of
+    # burning a full zip build + 60s on an identical second failure
+    assert 'if [ "$rc" -eq 2 ]' in WORKFLOW
+    assert "no retry" in WORKFLOW
 
 
 def test_workflow_skips_repos_without_serverless_yml():

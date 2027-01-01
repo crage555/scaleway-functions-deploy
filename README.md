@@ -397,6 +397,11 @@ IDs, access keys, or real domain names. Use generic placeholders in examples
 (`owner/repo@<40-char-commit-sha>`, `shared_pkg/`, `<namespace>`). When in doubt,
 scrub before pushing — issues #41–#48 were sanitized accordingly.
 
+**`--prune` requires explicit confirmation.** Pruning deletes functions that
+are no longer in the `serverless.yml` — a real (non-dry-run) prune run needs
+`DEPLOY_PRUNE_CONFIRM=1` set, otherwise it aborts before deleting anything.
+`--dry-run` shows the delete list without confirmation.
+
 **No real-API smoke test in this repo, by design.** CI (`test.yml`) runs on
 fakes and synthetic data only; the upload-pool benchmark
 (`tests/bench_upload_pool.py`) is run manually when needed, not in CI. A check against the real Scaleway API
