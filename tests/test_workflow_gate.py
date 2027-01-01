@@ -145,7 +145,7 @@ def test_sdk_installed_hash_verified_only_binary():
 
 def test_requirements_pin_versions_and_hashes():
     pins = re.findall(r"^([a-z0-9_-]+)==([0-9.]+)", REQUIREMENTS, re.MULTILINE)
-    assert ("scaleway", "2.15.0") in pins
+    assert ("scaleway", "2.18.0") in pins
     assert REQUIREMENTS.count("--hash=sha256:") >= len(pins)
     # every pinned package has at least one hash
     for name, _ver in pins:
