@@ -115,8 +115,11 @@ jobs:
     # use; consumers add protection rules (branch restriction to main, required
     # reviewers) in their repo settings as needed. Also gives deployment
     # history in the caller repo's UI. `environment:` must live in the called
-    # workflow — a caller cannot inject it.
-    environment: ${{ inputs.deploy_environment }}
+    # workflow — a caller cannot inject it. The `|| 'deploy'` fallback covers
+    # workflow_dispatch: the input `default:` applies to workflow_call only,
+    # a manual dispatch leaves inputs.deploy_environment EMPTY (review
+    # round 7) — an empty environment: name is at best undefined behavior.
+    environment: ${{ inputs.deploy_environment || 'deploy' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35   # backstop; each attempt is hard-capped at 14 min
     steps:
