@@ -5,9 +5,25 @@ Actions — **without the serverless framework CLI and without the scw CLI** —
 only the [official Scaleway Python SDK](https://github.com/scaleway/scaleway-sdk-python),
 pinned and **sha256-hash-verified**.
 
-**Current release: `v1.6.4`** — always pin this tag (or a commit SHA) in `uses:`,
+**Current release: `v1.7.0`** — always pin this tag (or a commit SHA) in `uses:`,
 never a branch. See the repo's [tags](https://github.com/crage555/scaleway-functions-deploy/tags)
 for newer releases.
+
+> **Upgrading from `v1.6.x`:** behavior changes to be aware of —
+> 1. `package.patterns` entries without `!` now form an **allowlist** (official
+>    plugin semantics; previously they were ignored) and **provider-level
+>    defaults** (`provider: memoryLimit` / `minScale` / `maxScale` / `timeout` /
+>    `privacy` / `httpOption` / `sandbox`) are applied.
+> 2. Local script runs (`preflight_sdk.py`, `deploy.py`) require **Python 3.14+**.
+> 3. `--prune` requires `DEPLOY_PRUNE_CONFIRM=1` (the reusable workflow never
+>    prunes — this affects CLI usage only).
+> 4. Function `timeout` is validated against the official Scaleway limits
+>    (10-600s; configs of 300-600s that the old validation wrongly rejected
+>    are now valid).
+> 5. A running deploy **queues** new runs instead of being cancelled by them.
+> Consumers of `v1.6.4` need no `serverless.yml` changes for these — the
+> defaults preserve the old deploy outcome unless you opted into the new
+> syntax. Tested against `v1.7.0-rc2` in two consumer repos before release.
 
 > **Scope:** this repo covers the **deploy side only**. You write your own handlers
 > (stdlib-only — see `serverless.yml.example`). The value is the battle-tested
@@ -47,7 +63,7 @@ on:
 
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.4
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.7.0
     # Recommended: the explicit contract (declared in workflow_call.secrets) —
     # the deploy gets exactly what it needs, never a blank check over every
     # repo secret. `secrets: inherit` still works, but we advise against it
@@ -118,7 +134,7 @@ The region is **not** a secret — it comes from `scwRegion:` in `serverless.yml
 
 Push to `main` — the workflow installs the hash-verified SDK, runs the preflight
 checks, and deploys all functions. Updating the pipeline = bumping the pinned tag
-(e.g. `@v1.6.3` → `@v1.6.4`) after reviewing the diff between the tags.
+(e.g. `@v1.6.4` → `@v1.7.0`) after reviewing the diff between the tags.
 
 ## Workflow inputs
 
@@ -162,7 +178,7 @@ shared [`scw_mcp`](https://github.com/crage555/scaleway-mcp-common) package:
 ```yaml
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.6.4
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.7.0
     secrets:
       SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
       SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
@@ -190,7 +206,7 @@ jobs:
 
 ## Consumer checklist
 
-- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.6.4`) — never `@main`
+- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.7.0`) — never `@main`
 - [ ] Enable Dependabot with `package-ecosystem: github-actions` in your repo —
   it then opens bump PRs for your `uses:` pin (tag or SHA) whenever a new
   release is tagged here, so you notice releases by PR instead of by a broken
