@@ -2213,3 +2213,72 @@ def test_deterministic_failures_exit_2_transient_exit_1():
     assert (
         deploy._retryable(exc429) is False
     )  # rate limit: retrying blindly does not help
+
+
+def test_check_runtime_honors_function_level_runtimes(monkeypatch):
+    # review round 15: runtime set ONLY per function (provider has none) —
+    # the pre-flight must check the EFFECTIVE runtimes, not fail on a
+    # phantom provider 'None'
+    cfg = deploy.parse_serverless_yml(
+        "service: ns-x\n"
+        "provider:\n"
+        "  name: scaleway\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a.handle\n"
+        "    runtime: python314\n"
+        "  fct-b:\n"
+        "    handler: b.handle\n"
+        "    runtime: python313\n"
+    )
+    api = _FakeApi()  # default runtimes: python313, python314
+    deploy._check_runtime(api, cfg, "fr-par")  # must not raise
+    rt_calls = [c for m, c in api.calls if m == "list_function_runtimes"]
+    assert rt_calls  # the region's runtime list was actually consulted
+
+
+def test_check_runtime_rejects_unavailable_function_runtime():
+    cfg = deploy.parse_serverless_yml(
+        "service: ns-x\n"
+        "provider:\n"
+        "  runtime: python314\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a.handle\n"
+        "    runtime: cobol42  # per-function override that does not exist\n"
+    )
+    api = _FakeApi()
+    with pytest.raises(RuntimeError, match="Runtime 'cobol42' not available"):
+        deploy._check_runtime(api, cfg, "fr-par")
+
+
+def test_validation_defaults_match_shipped_attrs():
+    # review round 15: _validate_cfg must validate the value that is SHIPPED
+    # — with no explicit memoryLimit the effective value is 256 (as in
+    # _attrs), and it must pass validation (a phantom default of 0 also
+    # passed, but validated the wrong number)
+    cfg = deploy.parse_serverless_yml(
+        "service: ns-x\n"
+        "provider:\n"
+        "  runtime: python314\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a.handle\n"
+    )
+    deploy._validate_cfg(cfg)  # effective 256/0/1 — valid
+    assert deploy._attrs(cfg["functions"]["fct-a"], cfg)["memory_limit"] == 256
+    # and a provider-level memoryLimit that SHIPS but would fail the old
+    # phantom-default check is now validated for what it is
+    cfg2 = deploy.parse_serverless_yml(
+        "service: ns-x\n"
+        "provider:\n"
+        "  runtime: python314\n"
+        "  memoryLimit: 1024\n"
+        "functions:\n"
+        "  fct-a:\n"
+        "    handler: a.handle\n"
+        "    minScale: 2\n"
+        "    maxScale: 1\n"
+    )
+    with pytest.raises(RuntimeError, match="maxScale 1 is smaller than minScale 2"):
+        deploy._validate_cfg(cfg2)
