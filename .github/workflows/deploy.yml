@@ -151,10 +151,6 @@ jobs:
         with:
           python-version: "3.14"
 
-      # Namespace + region: inputs override, else read from serverless.yml.
-      # Inputs reach bash via env indirection, never via ${{ }} interpolation
-      # in run: — a caller composing inputs from github.event data (e.g. a
-      # branch name) would otherwise have a command-injection surface.
       # Official Scaleway Python SDK, pinned + sha256-hash-verified.
       # Runner-only — never in the function zip (scripts/** excluded via package.patterns).
       # pip cache keyed on the requirements file hash — the --require-hashes check
@@ -188,6 +184,10 @@ jobs:
       # raw yml diverges on quoting and inline comments, making the preflight
       # see a different namespace than the deploy. Runs AFTER the SDK install
       # because --field needs PyYAML from requirements-deploy.txt.
+      # Inputs override, else read from serverless.yml. Inputs reach bash via
+      # env indirection, never via ${{ }} interpolation in run: — a caller
+      # composing inputs from github.event data (e.g. a branch name) would
+      # otherwise have a command-injection surface.
       - name: Resolve namespace + region
         env:
           NS_NAME_INPUT: ${{ inputs.namespace }}

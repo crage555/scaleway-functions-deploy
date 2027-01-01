@@ -277,3 +277,16 @@ def test_ns_name_unset_without_yml_fails_clearly(monkeypatch, capsys, tmp_path):
     assert _load().main() == 1
     out = capsys.readouterr().out
     assert "::error::" in out and "no namespace to check" in out
+
+
+def test_empty_ns_runtime_skips_check_not_error(monkeypatch, capsys):
+    # review round 15: no provider runtime (function-level only) — the
+    # preflight must not fail on a phantom '' runtime; the deploy validates
+    # the per-function runtimes itself
+    _env(monkeypatch)
+    monkeypatch.setenv("NS_NAME", "ns-test")
+    monkeypatch.setenv("NS_RUNTIME", "")
+    _fake_sdk(monkeypatch)
+    assert _load().main() == 0
+    out = capsys.readouterr().out
+    assert "function-level runtimes are validated by the deploy" in out

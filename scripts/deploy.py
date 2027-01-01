@@ -510,8 +510,12 @@ def _validate_cfg(cfg):
                 f"function '{name}': no runtime (provider or function level)"
             )
         scales = {}
+        # review round 15: validate the value that is actually SHIPPED — the
+        # defaults must match _attrs (memoryLimit 256, minScale 0, maxScale 1),
+        # not a phantom "0" across the board
+        defaults = {"memoryLimit": "256", "minScale": "0", "maxScale": "1"}
         for key in ("memoryLimit", "minScale", "maxScale"):
-            val = _pick(fn, cfg, key, "0")
+            val = _pick(fn, cfg, key, defaults[key])
             try:
                 scales[key] = int(val)
             except TypeError, ValueError:
@@ -702,29 +706,43 @@ def make_api():
 
 def _check_runtime(api, cfg, region):
     """Pre-flight like the scw CLI (validateRuntime in custom_deploy.go):
-    the configured runtime must exist in the region, otherwise fail early
-    with a clear error instead of mid-deploy. Issue #81: an EOL/EOS runtime
-    still deploys — warn (like the official serverless plugin does)."""
-    runtime = cfg["runtime"]
+    every EFFECTIVE runtime must exist in the region, otherwise fail early
+    with a clear error instead of mid-deploy. Effective = function level
+    over provider level (review round 15): a yml that sets runtime only per
+    function must not die on a phantom provider 'None'. Issue #81: an
+    EOL/EOS runtime still deploys — warn (like the official plugin does)."""
+    runtimes = sorted(
+        {
+            str(fn.get("runtime") or cfg["runtime"])
+            for fn in cfg["functions"].values()
+            if fn.get("runtime") or cfg["runtime"]
+        }
+        | ({str(cfg["runtime"])} if cfg["runtime"] else set())
+    )
+    if not runtimes:
+        raise RuntimeError("no runtime declared (neither provider nor function level)")
     resp = call_api(api.list_function_runtimes, region=region)
     names = sorted(str(getattr(r, "name", "")) for r in resp.runtimes)
-    if runtime not in names:
-        raise RuntimeError(
-            f"Runtime '{runtime}' not available in {region} — available: {', '.join(names)}"
+    for runtime in runtimes:
+        if runtime not in names:
+            raise RuntimeError(
+                f"Runtime '{runtime}' not available in {region} — "
+                f"available: {', '.join(names)}"
+            )
+        rt = next(
+            (r for r in resp.runtimes if str(getattr(r, "name", "")) == runtime),
+            None,
         )
-    rt = next(
-        (r for r in resp.runtimes if str(getattr(r, "name", "")) == runtime), None
-    )
-    status = str(getattr(rt, "status", "") or "").lower()
-    if status and status != "available":
-        print(
-            f"::warning::runtime '{runtime}' has status '{status}' in {region} "
-            f"(EOL/EOS) — plan a runtime migration"
-        )
-    status_message = str(getattr(rt, "status_message", "") or "")
-    if status_message:
-        print(f"::warning::runtime '{runtime}': {status_message}")
-    _log(f"runtime pre-flight ok: '{runtime}' available in {region}")
+        status = str(getattr(rt, "status", "") or "").lower()
+        if status and status != "available":
+            print(
+                f"::warning::runtime '{runtime}' has status '{status}' in {region} "
+                f"(EOL/EOS) — plan a runtime migration"
+            )
+        status_message = str(getattr(rt, "status_message", "") or "")
+        if status_message:
+            print(f"::warning::runtime '{runtime}': {status_message}")
+    _log(f"runtime pre-flight ok: {', '.join(runtimes)} available in {region}")
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):

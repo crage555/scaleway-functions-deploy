@@ -72,7 +72,15 @@ def main():
             )
         return 1
     names = sorted(str(getattr(r, "name", "")) for r in runtimes.runtimes)
-    if runtime not in names:
+    if not runtime:
+        # review round 15: no provider runtime (function-level only) — there
+        # is nothing to check HERE; deploy.py's _check_runtime validates
+        # every effective per-function runtime before any write
+        print(
+            "no provider runtime set (NS_RUNTIME empty) — function-level "
+            "runtimes are validated by the deploy itself"
+        )
+    elif runtime not in names:
         print(
             f"::error::runtime '{runtime}' not available in {region} — "
             f"available: {', '.join(names)}"
