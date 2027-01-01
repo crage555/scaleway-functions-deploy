@@ -87,6 +87,28 @@ on:
         required: false
         type: string
         default: deploy
+      # issue #96 Phase 1: Cockpit alert rules in the deploy path (all opt-in;
+      # unset inputs = zero behavior change)
+      alert_rules_metrics:
+        description: "Path to a Prometheus-style rule-group YAML pushed to the Cockpit metrics (Mimir) rules API after the deploy, e.g. alerts/rules.metrics.yaml"
+        required: false
+        type: string
+        default: ""
+      alert_rules_logs:
+        description: "Path to a rule-group YAML pushed to the Cockpit logs (Loki) rules API after the deploy, e.g. alerts/rules.logs.yaml"
+        required: false
+        type: string
+        default: ""
+      alert_rules_namespace:
+        description: "Logical grouping for the rules APIs (default: the caller repository's name)"
+        required: false
+        type: string
+        default: ""
+      alert_rules_prune:
+        description: "'1' = delete rule groups that exist in the namespace but not in the YAML (teardown); default '0' = warn only — alert rules are never deleted silently"
+        required: false
+        type: string
+        default: "0"
     secrets:
       SCW_ACCESS_KEY:
         description: "Scaleway access key of the IAM application (caller repo secret)"
@@ -99,6 +121,16 @@ on:
         required: true
       SCW_ORGANIZATION_ID:
         description: "Optional — needed by the SDK client when the IAM application is organization-scoped; project-scoped keys (the common case) work without it (caller repo secret)"
+        required: false
+      # issue #96: only needed when alert_rules_* inputs are set
+      COCKPIT_METRICS_URL:
+        description: "Optional — Cockpit metrics datasource URL (Cockpit > Data sources > Custom data sources), required only with alert_rules_metrics"
+        required: false
+      COCKPIT_LOGS_URL:
+        description: "Optional — Cockpit logs datasource URL, required only with alert_rules_logs"
+        required: false
+      COCKPIT_TOKEN:
+        description: "Optional — dedicated token with ObservabilityFullAccess; falls back to SCW_SECRET_KEY when unset (shared-key consumers)"
         required: false
 
 permissions:
@@ -329,4 +361,30 @@ jobs:
           done
           echo "::error::deploy failed after 2 attempts"
           exit 1
+
+      # issue #96 Phase 1: push the repo's Cockpit alert rules after a
+      # successful deploy — opt-in, runs only when a path is configured.
+      # Env indirection instead of ${{ }} in run: (injection-safe, like every
+      # other step). COCKPIT_TOKEN falls back to SCW_SECRET_KEY (shared-key
+      # consumers); a push failure FAILS the job — an alert path that does
+      # not work must not look green (functions stay deployed).
+      - name: Push Cockpit alert rules (opt-in)
+        if: inputs.alert_rules_metrics != '' || inputs.alert_rules_logs != ''
+        env:
+          ALERT_RULES_METRICS: ${{ inputs.alert_rules_metrics }}
+          ALERT_RULES_LOGS: ${{ inputs.alert_rules_logs }}
+          ALERT_RULES_PRUNE: ${{ inputs.alert_rules_prune }}
+          ALERT_RULES_NAMESPACE: ${{ inputs.alert_rules_namespace }}
+          COCKPIT_METRICS_URL: ${{ secrets.COCKPIT_METRICS_URL }}
+          COCKPIT_LOGS_URL: ${{ secrets.COCKPIT_LOGS_URL }}
+          COCKPIT_TOKEN: ${{ secrets.COCKPIT_TOKEN }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+          DEPLOY_ROOT: ${{ github.workspace }}
+        run: |
+          # deterministic failures (exit 2: validation, 4xx) fail immediately —
+          # no retry, same semantics as the deploy itself
+          if ! timeout 120 python3 -u ".deploy-tooling/scripts/push_alert_rules.py"; then
+            echo "::error::alert rule push failed — see the messages above (bootstrap: alert manager enabled + contact point exists, datasource URLs, token permissions)"
+            exit 1
+          fi
 

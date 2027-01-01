@@ -410,3 +410,39 @@ def test_regen_tool_exists_and_is_documented():
     ).read()
     assert "regen_requirements.py" in test_txt
     assert "regen_requirements.py" in deploy_txt
+
+
+def test_alert_rules_step_is_opt_in_and_env_indirected():
+    # issue #96: the alert rule push must be OPT-IN (no inputs set -> the step
+    # never runs, zero behavior change) and env-indirected like every other
+    # step — no ${{ }} interpolation in run:
+    assert "Push Cockpit alert rules (opt-in)" in WORKFLOW
+    assert (
+        "if: inputs.alert_rules_metrics != '' || inputs.alert_rules_logs != ''"
+        in WORKFLOW
+    )
+    step = WORKFLOW.split("Push Cockpit alert rules (opt-in)", 1)[1].split("run: |", 1)[
+        0
+    ]
+    assert "${{ secrets.COCKPIT_TOKEN }}" in step
+    assert "${{ secrets.COCKPIT_METRICS_URL }}" in step
+    assert "${{ secrets.COCKPIT_LOGS_URL }}" in step
+    run = WORKFLOW.split("Push Cockpit alert rules (opt-in)", 1)[1].split("run: |", 1)[
+        1
+    ]
+    run_block = run.split("\n      -", 1)[0]
+    assert "${{" not in run_block, "run: must use env indirection only"
+
+
+def test_alert_rules_inputs_and_secrets_declared():
+    # opt-in defaults: empty paths, prune off — backward compatible
+    for key, _default in (
+        ("alert_rules_metrics", '""'),
+        ("alert_rules_logs", '""'),
+        ("alert_rules_prune", '"0"'),
+    ):
+        assert f"{key}:" in WORKFLOW, f"input {key} missing"
+    for sec in ("COCKPIT_METRICS_URL", "COCKPIT_LOGS_URL", "COCKPIT_TOKEN"):
+        assert f"{sec}:" in WORKFLOW, f"secret {sec} not declared"
+    # the script must exist and be pinned in the same repo (tooling checkout)
+    assert os.path.exists(os.path.join(_ROOT, "scripts", "push_alert_rules.py"))
