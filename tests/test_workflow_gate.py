@@ -369,3 +369,44 @@ def test_python_requirement_is_declared():
     ).read()
     assert 'python-version: "3.14"' in test_yml
     assert 'python-version: "3.14"' in WORKFLOW
+
+
+def test_lock_files_are_single_line_and_cross_consistent():
+    # review round 16: (1) NO backslash continuations in either lock — the
+    # continuation format is what broke Dependabot's manifest parsing
+    # (billing PR #76: version bumped, stale hash kept). (2) the "same pinned
+    # version + hashes" claim in the headers is verified, not just asserted.
+    import re
+
+    def pins(path):
+        text = open(os.path.join(_ROOT, path), encoding="utf-8").read()
+        assert not re.search(r"\\\n", text), f"{path} must be single-line format"
+        out = {}
+        for line in text.splitlines():
+            m = re.match(r"^([A-Za-z0-9_.-]+)==([0-9A-Za-z.]+)\s", line)
+            if m:
+                out[m.group(1)] = sorted(re.findall(r"--hash=sha256:([0-9a-f]+)", line))
+        return out
+
+    test_pins = pins("requirements-test.txt")
+    deploy_pins = pins("scripts/requirements-deploy.txt")
+    shared = set(test_pins) & set(deploy_pins)
+    assert shared, "the locks share packages by design (PyYAML, requests, ...)"
+    for name in sorted(shared):
+        assert test_pins[name] == deploy_pins[name], (
+            f"{name}: test and deploy locks must pin identical hashes"
+        )
+
+
+def test_regen_tool_exists_and_is_documented():
+    # review round 16: the documented regeneration path must point at a real
+    # tool that reproduces the file format (the old pip-hash one-liner did not)
+    assert os.path.exists(os.path.join(_ROOT, "scripts", "regen_requirements.py"))
+    test_txt = open(
+        os.path.join(_ROOT, "requirements-test.txt"), encoding="utf-8"
+    ).read()
+    deploy_txt = open(
+        os.path.join(_ROOT, "scripts", "requirements-deploy.txt"), encoding="utf-8"
+    ).read()
+    assert "regen_requirements.py" in test_txt
+    assert "regen_requirements.py" in deploy_txt
