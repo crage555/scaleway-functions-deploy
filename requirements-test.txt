@@ -5,7 +5,13 @@
 # bumped the version but kept the old hash -> --require-hashes correctly
 # failed the install). Dependabot regenerates the hash on bump only in this
 # format.
-# Regenerate: pip download pytest==9.2.0 ruff==0.17.8 -d /tmp/wheels && pip hash /tmp/wheels/*
+# Regenerate (review round 16 — the old pip-hash one-liner covered only 2 of
+# the 12 packages and printed bare hashes, not this file's format):
+#   python3 scripts/regen_requirements.py requirements-test.txt
+# Verify against PyPI: python3 scripts/regen_requirements.py --check requirements-test.txt
+# ruff is pinned to the py3-none-manylinux x86_64 wheel ONLY (one hash) — the
+# file is NOT portable to ARM/macOS runners; that is intentional for the
+# ubuntu-latest CI and must be re-pinned deliberately if the runner changes.
 
 iniconfig==2.3.1 --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7
 packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
