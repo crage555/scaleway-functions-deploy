@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Deploy via the official Scaleway Python SDK — replaces the serverless CLI.
 
+Requires Python 3.14+ (PEP 758 syntax — older interpreters fail at IMPORT
+with a SyntaxError, not at runtime; declared in pyproject.toml). Runtime deps:
+stdlib + PyYAML (scaleway SDK imported lazily, hash-pinned).
+
 Reads serverless.yml as the declarative single source (PyYAML safe_load —
 pinned in requirements-deploy.txt and requirements-test.txt),
 builds the zip like package.patterns, and deploys per function mirroring the

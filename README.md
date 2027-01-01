@@ -409,7 +409,7 @@ would need real `SCW_*` credentials — in a public repo, repo secrets are
 exposed to everyone with write access, and the preflight write probe would even
 require write access to a production namespace. Real-API validation therefore
 happens in the **consumer repos**, which hold the deploy secrets anyway: run
-`python3 scripts/preflight_sdk.py` and `python3 scripts/deploy.py --dry-run`
+`python3 scripts/preflight_sdk.py` and `python3 scripts/deploy.py --dry-run` (both scripts require **Python 3.14+** — declared in `pyproject.toml`; on older interpreters they fail at import with a SyntaxError)
 there (read-only apart from the no-op write probe).
 
 ## License

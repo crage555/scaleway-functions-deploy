@@ -1,0 +1,12 @@
+# NOT a package — no build system, nothing to install. This file exists to
+# DECLARE the tooling's Python requirement to tooling that reads it (review
+# round 14): the deploy scripts use PEP 758 syntax (paren-less except), which
+# does not even IMPORT on Python < 3.14 — running scripts/deploy.py locally
+# on an older interpreter fails with a bare SyntaxError. Pin your local
+# interpreter to 3.14+ (CI and the deploy workflow do: python-version "3.14").
+[project]
+name = "scaleway-functions-deploy"
+version = "1.7.0"
+requires-python = ">=3.14"
+
+# ruff's configuration stays in ruff.toml (it takes precedence over this file)
