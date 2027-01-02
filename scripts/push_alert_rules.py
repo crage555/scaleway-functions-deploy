@@ -172,18 +172,28 @@ def _to_wire_payload(text):
     return yaml.safe_dump(group, sort_keys=False).encode("utf-8")
 
 
-def _readback_groups(readback):
-    """Dual-shape parsing of the GET response: the live evidence covers the
-    POST shape only, so the readback must accept BOTH a groups: wrapper and
-    a root-level group — otherwise a shape mismatch would read as 'every
-    group missing' and produce a false drift error (issue #117)."""
+def _readback_groups(readback, namespace):
+    """Parse the GET response. PRIMARY: the live-proven namespace-keyed
+    form {namespace: [{name, rules}, ...]} (issue #117 follow-up — the
+    failed live deploy's curl shows the rules keyed by namespace, e.g.
+    'scaleway-observability-mcp:' -> list of groups). Fallbacks: a
+    groups: wrapper, a root-level group, a bare JSON list. An UNKNOWN
+    shape still reads as 'no groups' and fails as drift — never silent."""
     import yaml
 
     doc = yaml.safe_load(readback) or {}
-    if isinstance(doc, dict) and isinstance(doc.get("groups"), list):
-        groups = doc["groups"]
-    elif isinstance(doc, dict) and ("name" in doc or "rules" in doc):
-        groups = [doc]
+    if isinstance(doc, dict):
+        ns = doc.get(namespace)
+        if isinstance(ns, list):
+            groups = ns
+        elif isinstance(doc.get("groups"), list):
+            groups = doc["groups"]
+        elif "name" in doc or "rules" in doc:
+            groups = [doc]
+        else:
+            groups = []
+    elif isinstance(doc, list):
+        groups = doc  # bare JSON list of groups
     else:
         groups = []
     return {str((g or {}).get("name") or "") for g in groups}
@@ -201,7 +211,7 @@ def _push(kind, base_url, namespace, token, text, group_names):
         f"{kind} alert rules pushed: {len(group_names)} group(s) -> namespace '{namespace}'"
     )
     readback = deploy.call_api(_http, "GET", url, token)
-    present = _readback_groups(readback)
+    present = _readback_groups(readback, namespace)
     missing = [n for n in group_names if n not in present]
     if missing:
         raise RuntimeError(
