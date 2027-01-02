@@ -282,10 +282,27 @@ def test_vanished_group_in_readback_is_an_error(monkeypatch, tmp_path):
 
 
 def test_readback_groups_parses_both_shapes():
-    assert par._readback_groups(yaml.dump({"groups": [{"name": "a"}]})) == {"a"}
-    assert par._readback_groups(yaml.dump({"name": "b", "rules": []})) == {"b"}
-    assert par._readback_groups("") == set()
-    assert par._readback_groups(yaml.dump({"unrelated": 1})) == set()
+    assert par._readback_groups(
+        yaml.dump({"groups": [{"name": "a"}]}), "consumer-x"
+    ) == {"a"}
+    assert par._readback_groups(
+        yaml.dump({"name": "b", "rules": []}), "consumer-x"
+    ) == {"b"}
+    assert par._readback_groups("", "consumer-x") == set()
+    assert par._readback_groups(yaml.dump({"unrelated": 1}), "consumer-x") == set()
+
+
+def test_readback_groups_parses_live_namespace_keyed_shape():
+    # issue #117 follow-up: the live-proven form — rules keyed by namespace
+    # (curl evidence: 'scaleway-observability-mcp:' -> list of groups) —
+    # plus the bare JSON list as a last fallback
+    ns_keyed = yaml.dump({"consumer-x": [{"name": "http_errors", "rules": []}]})
+    assert par._readback_groups(ns_keyed, "consumer-x") == {"http_errors"}
+    assert par._readback_groups(
+        yaml.dump([{"name": "c", "rules": []}]), "consumer-x"
+    ) == {"c"}
+    # a DIFFERENT namespace's key must not be read as our groups
+    assert par._readback_groups(ns_keyed, "other-namespace") == set()
 
 
 def test_shipped_example_rule_files_validate():
@@ -298,3 +315,27 @@ def test_shipped_example_rule_files_validate():
         full = os.path.join(_ROOT, path)
         names = par._validate_rules(open(full, encoding="utf-8").read(), path)
         assert set(names) == expected, f"{path}: group names drifted"
+
+
+def test_end_to_end_against_live_namespace_keyed_readback(monkeypatch, tmp_path):
+    # exact scenario of the failed live deploy: the push succeeded (202),
+    # but the readback came back NAMESPACE-KEYED — the old dual-shape parser
+    # read it as "no groups" and failed with a false drift error. With the
+    # namespace-keyed form recognized, push -> readback -> main() == 0
+    _env(monkeypatch, ALERT_RULES_METRICS=_write_rules(tmp_path))
+    fake = _FakeHttp(
+        fixed=yaml.dump(
+            {
+                "consumer-x": [
+                    {
+                        "name": "http_errors",
+                        "rules": [{"alert": "High5xxRate", "expr": "up == 0"}],
+                    }
+                ]
+            }
+        )
+    )
+    monkeypatch.setattr(par, "_http", fake)
+    assert par.main() == 0
+    assert [c for c in fake.calls if c["method"] == "POST"]
+    assert [c for c in fake.calls if c["method"] == "GET"]
