@@ -6,7 +6,7 @@
 # interpreter to 3.14+ (CI and the deploy workflow do: python-version "3.14").
 [project]
 name = "scaleway-functions-deploy"
-version = "1.7.0"
+version = "1.8.0"
 requires-python = ">=3.14"
 
 # ruff's configuration stays in ruff.toml (it takes precedence over this file)

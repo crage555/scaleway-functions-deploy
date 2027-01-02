@@ -5,8 +5,9 @@ Actions — **without the serverless framework CLI and without the scw CLI** —
 only the [official Scaleway Python SDK](https://github.com/scaleway/scaleway-sdk-python),
 pinned and **sha256-hash-verified**.
 
-**Current release: `v1.7.0`** — always pin this tag (or a commit SHA) in `uses:`,
-never a branch. See the repo's [tags](https://github.com/crage555/scaleway-functions-deploy/tags)
+**Current release: `v1.8.0`** — always pin this tag (or a commit SHA) in `uses:`,
+never a branch. New in 1.8: optionally deploy your **Cockpit alert rules**
+with the functions (see [Cockpit alert rules in the deploy path](#cockpit-alert-rules-in-the-deploy-path-opt-in)). See the repo's [tags](https://github.com/crage555/scaleway-functions-deploy/tags)
 for newer releases.
 
 > **Upgrading from `v1.6.x`:** behavior changes to be aware of —
@@ -24,6 +25,11 @@ for newer releases.
 > Consumers of `v1.6.4` need no `serverless.yml` changes for these — the
 > defaults preserve the old deploy outcome unless you opted into the new
 > syntax. Tested against `v1.7.0-rc2` in two consumer repos before release.
+>
+> **v1.8.0** adds the alert-rules capability as PURE OPT-IN — consumers that do
+> not set the `alert_rules_*` inputs see zero behavior change; nothing to
+> migrate. The wire format was live-tested (root-level group, HTTP 202) and the
+> GET readback (namespace-keyed) verified against a real deploy.
 
 > **Scope:** this repo covers the **deploy side only**. You write your own handlers
 > (stdlib-only — see `serverless.yml.example`). The value is the battle-tested
@@ -35,6 +41,7 @@ for newer releases.
 - [Workflow inputs](#workflow-inputs)
 - [Function-level env vars (`MCP_PUBLIC_BASE_URL`)](#function-level-env-vars-mcp_public_base_url)
 - [Bundling shared code](#bundling-shared-code)
+- [Cockpit alert rules in the deploy path (opt-in)](#cockpit-alert-rules-in-the-deploy-path-opt-in)
 - [Consumer checklist](#consumer-checklist)
 - [How the deploy works](#how-the-deploy-works)
 - [Why not the serverless framework / scw CLI](#why-not-the-serverless-framework--scw-cli)
@@ -63,7 +70,7 @@ on:
 
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.7.0
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.8.0
     # Recommended: the explicit contract (declared in workflow_call.secrets) —
     # the deploy gets exactly what it needs, never a blank check over every
     # repo secret. `secrets: inherit` still works, but we advise against it
@@ -134,7 +141,7 @@ The region is **not** a secret — it comes from `scwRegion:` in `serverless.yml
 
 Push to `main` — the workflow installs the hash-verified SDK, runs the preflight
 checks, and deploys all functions. Updating the pipeline = bumping the pinned tag
-(e.g. `@v1.6.4` → `@v1.7.0`) after reviewing the diff between the tags.
+(e.g. `@v1.7.0` → `@v1.8.0`) after reviewing the diff between the tags.
 
 ## Workflow inputs
 
@@ -178,7 +185,7 @@ shared [`scw_mcp`](https://github.com/crage555/scaleway-mcp-common) package:
 ```yaml
 jobs:
   deploy:
-    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.7.0
+    uses: crage555/scaleway-functions-deploy/.github/workflows/deploy.yml@v1.8.0
     secrets:
       SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}
       SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
@@ -206,7 +213,7 @@ jobs:
 
 ## Consumer checklist
 
-- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.7.0`) — never `@main`
+- [ ] Pin a **release tag or commit SHA** in `uses:` (current: `@v1.8.0`) — never `@main`
 - [ ] Enable Dependabot with `package-ecosystem: github-actions` in your repo —
   it then opens bump PRs for your `uses:` pin (tag or SHA) whenever a new
   release is tagged here, so you notice releases by PR instead of by a broken
