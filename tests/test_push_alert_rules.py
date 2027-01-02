@@ -197,3 +197,15 @@ def test_vanished_group_in_readback_is_an_error(monkeypatch, tmp_path):
     monkeypatch.setattr(par, "_http", empty_readback)
     with pytest.raises(RuntimeError, match=r"drift.*not readable back"):
         par.main()
+
+
+def test_shipped_example_rule_files_validate():
+    # the ready-to-copy examples must always pass the real validator —
+    # otherwise consumers copy a broken starting point
+    for path, expected in (
+        ("alerts/rules.metrics.example.yaml", {"http_errors", "resource_pressure"}),
+        ("alerts/rules.logs.example.yaml", {"log_errors"}),
+    ):
+        full = os.path.join(_ROOT, path)
+        names = par._validate_rules(open(full, encoding="utf-8").read(), path)
+        assert set(names) == expected, f"{path}: group names drifted"

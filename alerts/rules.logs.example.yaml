@@ -1,0 +1,27 @@
+# Example Cockpit (Loki) log alert rules for the deploy path (issue #96).
+# Copy to alerts/rules.logs.yaml in your consumer repo and set:
+#   alert_rules_logs: alerts/rules.logs.yaml
+# Same validation as the metrics file (alert/expr required, severity
+# warning|critical). Log queries use LogQL — adapt the selectors to your
+# functions' actual log labels (Phase 2 owns the real rule sets).
+groups:
+  - name: log_errors
+    rules:
+      - alert: ErrorLogSpike
+        expr: |
+          sum(count_over_time({service="my-mcp"} | json | level="error" [5m])) > 10
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "error log spike (>10 errors in 5m)"
+          description: "check the function logs for the failing requests"
+      - alert: RepeatedCrashPattern
+        expr: |
+          sum(count_over_time({service="my-mcp"} |= "Traceback" [15m])) > 3
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "repeated python tracebacks in the logs"
+          description: "the function is crashing repeatedly — inspect the stack traces"

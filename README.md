@@ -387,8 +387,18 @@ secrets:
 - **Rule format:** Prometheus-style rule-group YAML (`groups:` with `name`,
   `rules:` carrying `alert`/`expr`; `labels.severity` restricted to
   `warning`/`critical`). Validation happens before any HTTP call.
+  See the ready-to-copy examples in this repo:
+  [`alerts/rules.metrics.example.yaml`](alerts/rules.metrics.example.yaml)
+  and [`alerts/rules.logs.example.yaml`](alerts/rules.logs.example.yaml).
 - **Datasource URLs:** Cockpit Console → *Data sources* → *Custom data
-  sources*. Not secrets (they are useless without a token).
+  sources*. Not secrets (they are useless without a token). Two SEPARATE
+  values are required because Scaleway gives each data source type its own
+  opaque ID — `<id>.metrics.cockpit.<region>.scw.cloud` vs
+  `<id>.logs.cockpit.<region>.scw.cloud` — neither is derivable from the
+  other. The secret names deliberately match the observability runtime's
+  `COCKPIT_METRICS_URL` / `COCKPIT_LOGS_URL` naming, so the same value works
+  as a namespace env var (runtime) and a repo secret (deploy). A consumer
+  using only one rule kind sets only the matching secret.
 - **Token:** set `COCKPIT_TOKEN` (least privilege: ObservabilityFullAccess) —
   or leave it unset to fall back to `SCW_SECRET_KEY` when your deploy key
   already carries observability permissions (shared-key mode).

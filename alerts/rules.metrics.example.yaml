@@ -1,0 +1,51 @@
+# Example Cockpit (Mimir) alert rules for the deploy path (issue #96).
+# Copy to alerts/rules.metrics.yaml in your consumer repo and set:
+#   alert_rules_metrics: alerts/rules.metrics.yaml
+# The push validates the structure BEFORE any HTTP call: every group needs a
+# 'name' and a non-empty 'rules:' list; every rule needs 'alert' and 'expr';
+# labels.severity must be 'warning' or 'critical'.
+# NOTE: metric names and labels below are EXAMPLES — the expressions must
+# match what your functions actually export (Phase 2 owns the real sets).
+groups:
+  - name: http_errors
+    rules:
+      - alert: High5xxRate
+        expr: |
+          sum(rate(http_requests_total{code=~"5.."}[5m])) by (function)
+            / clamp_min(sum(rate(http_requests_total[5m])) by (function), 1e-9) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "elevated 5xx rate on {{ $labels.function }}"
+          description: "5xx responses > 5% over 5m — check the function logs"
+      - alert: High429Rate
+        expr: |
+          sum(rate(http_requests_total{code="429"}[5m])) by (function) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "sustained 429 rate on {{ $labels.function }}"
+          description: "rate limiting for 10m — consider maxScale/limits"
+  - name: resource_pressure
+    rules:
+      - alert: MemoryPressure
+        expr: |
+          max(scaleway_function_memory_used_bytes) by (function)
+            / max(scaleway_function_memory_limit_bytes) by (function) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "memory usage > 90% on {{ $labels.function }}"
+          description: "consider a higher memoryLimit in serverless.yml"
+      - alert: FunctionStillStand
+        expr: |
+          sum(rate(http_requests_total[15m])) by (function) == 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "no traffic on {{ $labels.function }} for 1h"
+          description: "still-stand — expected if the endpoint is unused"
