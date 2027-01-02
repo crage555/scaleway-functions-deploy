@@ -18,6 +18,12 @@ least-privilege consumers set COCKPIT_TOKEN separately).
 
 Semantics:
 - opt-in: no rule paths configured -> no-op success (exit 0)
+- WIRE FORMAT (issue #117, live-proven): Scaleway's Cockpit subset of the
+  Mimir/Loki ruler API expects ONE rule group at the document ROOT
+  (name/interval/rules) — NOT the standard Prometheus groups: wrapper.
+  Root-level payload -> HTTP 202, groups: wrapper -> HTTP 400. Consumer
+  files stay in standard Prometheus form (one group per file, in the
+  groups: wrapper); only the wire payload is converted.
 - idempotent: POST overwrites the namespace's rules; a second run with
   unchanged YAML is a server-side no-op
 - drift-checked: after the push the namespace is read back (GET) and every
@@ -26,9 +32,9 @@ Semantics:
   exist in the namespace but not in the YAML; without it, drift is only
   warned about. Alert rules are production safety nets — never delete
   silently.
-- exit codes like deploy.py: 2 = deterministic (validation, 4xx — e.g. the
-  alert manager is not enabled in the project+region), 1 = potentially
-  transient (5xx after call_api retries, network)
+- exit codes like deploy.py: 2 = deterministic (validation; 4xx — the
+  sanitized API body is reported first, bootstrap hints follow), 1 =
+  potentially transient (5xx after call_api retries, network)
 
 Usage (all env-driven; the workflow wires the inputs):
   COCKPIT_METRICS_URL / COCKPIT_LOGS_URL  datasource URLs (no trailing /)
@@ -58,9 +64,13 @@ def _token():
 
 def _validate_rules(text, source):
     """Named validation BEFORE any HTTP call (fail fast, like _validate_cfg):
-    Prometheus rule-group YAML with non-empty groups, every rule with alert +
-    expr, severity labels restricted to warning/critical (the convention the
-    consumer repos' Phase 2 rule sets follow). Returns the group names."""
+    a standard Prometheus rule-group YAML — ONE group per file (the first
+    consumer's design; multi-group-split support is deliberately NOT built,
+    YAGNI) — every rule with alert + expr, severity labels restricted to
+    warning/critical. Returns the group names (exactly one).
+
+    The file keeps the standard Prometheus groups: wrapper; the Cockpit
+    wire format is produced in _push (issue #117)."""
     import yaml
 
     doc = yaml.safe_load(text) or {}
@@ -68,6 +78,11 @@ def _validate_rules(text, source):
         raise RuntimeError(
             f"{source}: must be a Prometheus rule-group YAML with a top-level "
             "'groups:' list"
+        )
+    if len(doc["groups"]) != 1:
+        raise RuntimeError(
+            f"{source}: one group per file (got {len(doc['groups'])}) — split "
+            "additional groups into their own file/rule kind"
         )
     names = []
     for g in doc["groups"]:
@@ -110,10 +125,22 @@ def _http(method, url, token, data=None, timeout=30):
         return resp.read().decode("utf-8", "replace")
 
 
+def _response_body(e):
+    """Sanitized extract of an HTTPError body — the API names the rejected
+    field; that is the FIRST diagnosis for a 400, not a bootstrap guess.
+    Redacted (issue #74 semantics) and bounded."""
+    try:
+        raw = e.read() or b""
+        return deploy._redact(raw.decode("utf-8", "replace").strip())[:300]
+    except Exception:
+        return ""
+
+
 def _alert_manager_error(e, kind, namespace):
-    """A 4xx on the rules API is almost always one of two things: the alert
-    manager is not enabled in the project+region, or the datasource URL is
-    wrong. Both are bootstrap problems — translate, never pass through raw."""
+    """Readable 4xx translation. For 400 the sanitized API body leads
+    („payload rejected by the API: ..."); the bootstrap checklist follows
+    only as a HINT — a wrong YAML shape used to be misdiagnosed as a
+    missing alert manager (issue #117). 401/403 stays the token diagnosis."""
     code = getattr(e, "code", None) or getattr(e, "status_code", None)
     if code in (401, 403):
         return (
@@ -121,12 +148,45 @@ def _alert_manager_error(e, kind, namespace):
             "ObservabilityFullAccess (or is wrong). Bootstrap: "
             "https://www.scaleway.com/en/docs/cockpit/api-cli/create-alerts-programmatically/"
         )
-    return (
-        f"Cockpit {kind} rules namespace '{namespace}': HTTP {code} — check "
-        "that the Alert Manager is ENABLED in this project+region and a "
-        "contact point exists (one-time bootstrap, see README), and that the "
-        f"{kind} datasource URL is correct"
+    body = _response_body(e)
+    head = f"Cockpit {kind} rules namespace '{namespace}': HTTP {code}"
+    if body:
+        head += f" — payload rejected by the API: {body}"
+    head += (
+        " — hint: if the payload is valid, check that the Alert Manager is "
+        "ENABLED in this project+region and a contact point exists (one-time "
+        f"bootstrap, see README), and that the {kind} datasource URL is correct"
     )
+    return head
+
+
+def _to_wire_payload(text):
+    """Convert the file's single group (standard Prometheus groups: wrapper)
+    to the ROOT-LEVEL rule-group shape the Cockpit API expects on the wire
+    (issue #117, live-proven). The file on disk stays Prometheus-standard;
+    only the POST body is converted."""
+    import yaml
+
+    doc = yaml.safe_load(text) or {}
+    group = doc["groups"][0]  # validated: exactly one group per file
+    return yaml.safe_dump(group, sort_keys=False).encode("utf-8")
+
+
+def _readback_groups(readback):
+    """Dual-shape parsing of the GET response: the live evidence covers the
+    POST shape only, so the readback must accept BOTH a groups: wrapper and
+    a root-level group — otherwise a shape mismatch would read as 'every
+    group missing' and produce a false drift error (issue #117)."""
+    import yaml
+
+    doc = yaml.safe_load(readback) or {}
+    if isinstance(doc, dict) and isinstance(doc.get("groups"), list):
+        groups = doc["groups"]
+    elif isinstance(doc, dict) and ("name" in doc or "rules" in doc):
+        groups = [doc]
+    else:
+        groups = []
+    return {str((g or {}).get("name") or "") for g in groups}
 
 
 def _push(kind, base_url, namespace, token, text, group_names):
@@ -135,16 +195,13 @@ def _push(kind, base_url, namespace, token, text, group_names):
         if kind == "metrics"
         else f"{base_url}/loki/api/v1/rules/{namespace}"
     )
-    body = text.encode("utf-8")
+    body = _to_wire_payload(text)
     deploy.call_api(_http, "POST", url, token, data=body)
     deploy._log(
         f"{kind} alert rules pushed: {len(group_names)} group(s) -> namespace '{namespace}'"
     )
     readback = deploy.call_api(_http, "GET", url, token)
-    import yaml
-
-    doc = yaml.safe_load(readback) or {}
-    present = {str((g or {}).get("name") or "") for g in doc.get("groups") or []}
+    present = _readback_groups(readback)
     missing = [n for n in group_names if n not in present]
     if missing:
         raise RuntimeError(
@@ -176,6 +233,8 @@ def _prune(kind, base_url, namespace, token, present, declared):
             )
         return
     for name in extra:
+        # NOTE: a 204 (no content) passes _http cleanly — resp.read() on an
+        # empty body returns b"", no forced read problem
         deploy.call_api(_http, "DELETE", f"{base}/{name}", token)
         deploy._log(f"{kind} rules pruned: '{name}'")
 
@@ -217,7 +276,7 @@ def main():
                 raise
             code = getattr(e, "code", None) or getattr(e, "status_code", None)
             if isinstance(code, int) and 400 <= code < 500:
-                raise RuntimeError(_alert_manager_error(e, kind, namespace)) from None
+                raise RuntimeError(_alert_manager_error(e, kind, namespace)) from e
             raise
         _prune(kind, base_url, namespace, token, present, group_names)
     deploy._log(f"alert rules OK: namespace '{namespace}' in sync with the YAML")

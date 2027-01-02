@@ -384,9 +384,16 @@ secrets:
   COCKPIT_TOKEN: ${{ secrets.COCKPIT_TOKEN }}     # optional
 ```
 
-- **Rule format:** Prometheus-style rule-group YAML (`groups:` with `name`,
-  `rules:` carrying `alert`/`expr`; `labels.severity` restricted to
-  `warning`/`critical`). Validation happens before any HTTP call.
+- **Rule format:** Prometheus-style rule-group YAML — **one group per
+  file** — in the standard `groups:` wrapper (`rules:` carrying
+  `alert`/`expr`; `labels.severity` restricted to `warning`/`critical`).
+  Validation happens before any HTTP call. On the wire the script converts
+  the single group to the **root-level rule-group shape** (name/interval/
+  rules, no wrapper) that the Cockpit subset of the Mimir/Loki ruler API
+  expects — a `groups:` wrapper is rejected by the API with HTTP 400; the
+  root-level form returns 202 (live-proven; see Scaleway docs
+  *Creating alerts programmatically*). The GET readback is parsed in both
+  shapes.
   See the ready-to-copy examples in this repo:
   [`alerts/rules.metrics.example.yaml`](alerts/rules.metrics.example.yaml)
   and [`alerts/rules.logs.example.yaml`](alerts/rules.logs.example.yaml).

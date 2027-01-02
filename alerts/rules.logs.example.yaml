@@ -2,8 +2,9 @@
 # Copy to alerts/rules.logs.yaml in your consumer repo and set:
 #   alert_rules_logs: alerts/rules.logs.yaml
 # Same validation as the metrics file (alert/expr required, severity
-# warning|critical). Log queries use LogQL — adapt the selectors to your
-# functions' actual log labels (Phase 2 owns the real rule sets).
+# warning|critical) and the same constraint: ONE GROUP PER FILE (issue #117).
+# Log queries use LogQL — adapt the selectors to your functions' actual log
+# labels (Phase 2 owns the real rule sets).
 groups:
   - name: log_errors
     rules:

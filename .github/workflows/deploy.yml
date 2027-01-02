@@ -90,12 +90,12 @@ on:
       # issue #96 Phase 1: Cockpit alert rules in the deploy path (all opt-in;
       # unset inputs = zero behavior change)
       alert_rules_metrics:
-        description: "Path to a Prometheus-style rule-group YAML pushed to the Cockpit metrics (Mimir) rules API after the deploy, e.g. alerts/rules.metrics.yaml"
+        description: "Path to a Prometheus-style rule-group YAML (one group per file) pushed to the Cockpit metrics (Mimir) rules API after the deploy, e.g. alerts/rules.metrics.yaml"
         required: false
         type: string
         default: ""
       alert_rules_logs:
-        description: "Path to a rule-group YAML pushed to the Cockpit logs (Loki) rules API after the deploy, e.g. alerts/rules.logs.yaml"
+        description: "Path to a rule-group YAML (one group per file) pushed to the Cockpit logs (Loki) rules API after the deploy, e.g. alerts/rules.logs.yaml"
         required: false
         type: string
         default: ""
