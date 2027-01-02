@@ -1,13 +1,14 @@
 # Example Cockpit (Mimir) alert rules for the deploy path (issue #96).
 # Copy to alerts/rules.metrics.yaml in your consumer repo and set:
 #   alert_rules_metrics: alerts/rules.metrics.yaml
-# The push validates the structure BEFORE any HTTP call: every group needs a
-# 'name' and a non-empty 'rules:' list; every rule needs 'alert' and 'expr';
-# labels.severity must be 'warning' or 'critical'.
+# ONE GROUP PER FILE (issue #117): the push converts the single group to
+# the root-level shape the Cockpit rules API expects; a second group in
+# the same file is rejected at validation. All rules of the kind share the
+# one group (they are evaluated together).
 # NOTE: metric names and labels below are EXAMPLES — the expressions must
 # match what your functions actually export (Phase 2 owns the real sets).
 groups:
-  - name: http_errors
+  - name: app_alerts
     rules:
       - alert: High5xxRate
         expr: |
@@ -28,8 +29,6 @@ groups:
         annotations:
           summary: "sustained 429 rate on {{ $labels.function }}"
           description: "rate limiting for 10m — consider maxScale/limits"
-  - name: resource_pressure
-    rules:
       - alert: MemoryPressure
         expr: |
           max(scaleway_function_memory_used_bytes) by (function)
